@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cold Chain – Tableau de bord</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; background: #f1f5f9; color: #1e293b; }
+    header { background: #0f172a; color: #fff; padding: 16px 24px; }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+    main { max-width: 900px; margin: 24px auto; padding: 0 16px; }
+    .cartes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+    .carte { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .carte h2 { margin: 0 0 8px; font-size: 14px; color: #64748b; font-weight: normal; }
+    .valeur { font-size: 40px; font-weight: bold; }
+    .temp .valeur { color: #dc2626; }
+    .hum .valeur { color: #2563eb; }
+    .petit { font-size: 15px; font-weight: bold; }
+    #statut { margin: 16px 0; font-size: 14px; }
+    .ok { color: #16a34a; } .erreur { color: #dc2626; } .attente { color: #d97706; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden;
+            box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+    th { background: #e2e8f0; }
+    button { margin-top: 16px; padding: 8px 16px; border: 0; border-radius: 8px; background: #0f172a;
+             color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Cold Chain – Suivi DHT11</h1>
+    <p>ESP8266 → API Django REST (/post/) → SQLite → GET /list/</p>
+  </header>
+
+  <main>
+    <div class="cartes">
+      <div class="carte temp"><h2>Température</h2><div class="valeur"><span id="temp">--</span> °C</div></div>
+      <div class="carte hum"><h2>Humidité</h2><div class="valeur"><span id="hum">--</span> %</div></div>
+      <div class="carte"><h2>Dernière mesure</h2>
+        <div class="petit" id="date">--</div>
+        <div id="ecoule" style="font-size:13px;color:#64748b;margin-top:6px">--</div>
+      </div>
+    </div>
+
+    <p id="statut">Chargement…</p>
+
+    <h3>10 dernières mesures</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Température (°C)</th><th>Humidité (%)</th><th>Date</th></tr></thead>
+      <tbody id="historique"><tr><td colspan="4">--</td></tr></tbody>
+    </table>
+
+    <button onclick="charger()">Rafraîchir</button>
+  </main>
+
+  <script>
+    var derniereDate = null;
+
+    function afficherEcoule() {
+      if (!derniereDate) return;
+      var s = Math.floor((Date.now() - derniereDate.getTime()) / 1000);
+      var txt = s < 60 ? "il y a " + s + " s" : "il y a " + Math.floor(s / 60) + " min " + (s % 60) + " s";
+      document.getElementById("ecoule").textContent = txt;
+      var statut = document.getElementById("statut");
+      if (s > 60) {
+        statut.textContent = "⚠ Aucune nouvelle mesure depuis plus d'une minute (ESP8266 ?)";
+        statut.className = "attente";
+      }
+    }
+
+    function charger() {
+      fetch("/list/", { headers: { "Accept": "application/json" } })
+        .then(function (rep) { return rep.json(); })
+        .then(function (json) {
+          // ignorer les lignes vides (temp / hum à null)
+          var mesures = json.data.filter(function (m) { return m.temp !== null && m.hum !== null; });
+          var statut = document.getElementById("statut");
+          if (mesures.length === 0) {
+            statut.textContent = "Aucune mesure enregistrée";
+            statut.className = "attente";
+            return;
+          }
+          var d = mesures[mesures.length - 1];
+          document.getElementById("temp").textContent = d.temp;
+          document.getElementById("hum").textContent = d.hum;
+          derniereDate = new Date(d.dt);
+          document.getElementById("date").textContent = derniereDate.toLocaleString("fr-FR");
+
+          var lignes = "";
+          mesures.slice(-10).reverse().forEach(function (m) {
+            lignes += "<tr><td>" + m.id + "</td><td>" + m.temp + "</td><td>" + m.hum +
+                      "</td><td>" + new Date(m.dt).toLocaleString("fr-FR") + "</td></tr>";
+          });
+          document.getElementById("historique").innerHTML = lignes;
+
+          statut.textContent = "✔ Connecté – " + mesures.length + " mesures – mise à jour automatique toutes les 10 s";
+          statut.className = "ok";
+          afficherEcoule();
+        })
+        .catch(function () {
+          var statut = document.getElementById("statut");
+          statut.textContent = "✖ Erreur de connexion à l'API /list/";
+          statut.className = "erreur";
+        });
+    }
+
+    charger();
+    setInterval(charger, 10000);
+    setInterval(afficherEcoule, 1000);
+  </script>
+</body>
+</html>

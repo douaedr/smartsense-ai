@@ -1,0 +1,22 @@
+# Secrets
+.env
+
+# Environnements Python
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# Base de donnees locale et sauvegardes
+db.sqlite3
+*.sqlite3
+
+# Fichiers generes
+staticfiles/
+*.csv
+*.zip
+
+# IDE
+.idea/
+.vscode/

@@ -1,0 +1,71 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block subtitle %}Créer les comptes des opérateurs et organiser la chaîne d'escalade{% endblock %}
+
+{% block content %}
+  {% csrf_token %}
+  <div class="grid incidents-top">
+    <!-- Création d'un compte -->
+    <article class="card">
+      <div class="card-head"><h2>Ajouter un opérateur</h2></div>
+      <form id="op-form" class="op-form" autocomplete="off">
+        <div class="field"><label>Nom affiché</label><input name="name" autocomplete="off" required></div>
+        <div class="field"><label>Rôle</label>
+          <input name="role" list="roles" autocomplete="off" required>
+          <datalist id="roles"><option value="Technicien"><option value="Superviseur"><option value="Responsable"></datalist>
+        </div>
+        <div class="field"><label>Niveau d'escalade</label>
+          <select name="level">
+            <option value="1">Niveau 1 — prévenu en premier</option>
+            <option value="2">Niveau 2</option>
+            <option value="3">Niveau 3 — prévenu en dernier</option>
+          </select>
+        </div>
+        <div class="field"><label>Identifiant de connexion</label>
+          <input name="username" autocomplete="off"
+                 readonly onfocus="this.removeAttribute('readonly')" required>
+        </div>
+        <div class="field"><label>Mot de passe</label>
+          <input name="password" type="password" placeholder="8 caractères minimum" autocomplete="new-password"
+                 readonly onfocus="this.removeAttribute('readonly')" required>
+        </div>
+        <div class="field"><label>E-mail (alertes)</label><input name="email" type="email" placeholder="Vide = Gmail du projet" autocomplete="off"></div>
+        <div class="field"><label>Chat ID Telegram</label><input name="telegram_chat_id" placeholder="Vide = chat du projet" autocomplete="off"></div>
+        <label class="check"><input type="checkbox" name="is_manager"> Peut gérer les comptes (responsable)</label>
+        <button class="btn" type="submit">Créer le compte</button>
+        <div class="form-error" id="op-errors" hidden></div>
+        <div class="small" id="op-ok" style="color:var(--ok)"></div>
+      </form>
+    </article>
+
+    <!-- Règles -->
+    <article class="card">
+      <div class="card-head"><h2>Comment fonctionne l'escalade ?</h2></div>
+      <ol class="steps">
+        <li>Un <strong>incident</strong> s'ouvre dès que la température dépasse le seuil.</li>
+        <li>Les opérateurs de <strong>niveau 1</strong> sont prévenus (Gmail, Telegram, ntfy).</li>
+        <li>Si personne n'accuse réception, les <strong>niveaux 2</strong> puis <strong>3</strong> sont prévenus au fil des alertes.</li>
+        <li>Dès qu'un opérateur coche <strong>« Accusé de réception »</strong>, l'escalade s'arrête.</li>
+        <li>Quand la température redevient normale, l'incident part dans les <strong>archives</strong>.</li>
+      </ol>
+      <p class="muted small">Chaque opérateur se connecte avec son propre compte et ne peut remplir que son bloc. Plusieurs opérateurs peuvent partager un même niveau.</p>
+    </article>
+  </div>
+
+  <!-- Liste -->
+  <article class="card">
+    <div class="card-head"><h2>Opérateurs</h2><span class="muted small" id="op-count"></span></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Nom</th><th>Identifiant</th><th>Rôle</th><th>Niveau</th><th>Contacts</th><th>Droits</th><th>Statut</th><th>Dernière connexion</th><th>Actions</th></tr></thead>
+        <tbody id="op-body"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+  <script>window.SMARTSENSE_OPS = { url: "{% url 'api-operators' %}", meId: {{ me.id|default:"null" }} };</script>
+  <script src="{% static 'dashboard/js/operators.js' %}"></script>
+{% endblock %}

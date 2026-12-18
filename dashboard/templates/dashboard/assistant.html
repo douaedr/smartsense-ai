@@ -1,0 +1,51 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block subtitle %}Posez vos questions : les réponses viennent uniquement des mesures enregistrées{% endblock %}
+
+{% block content %}
+  <div class="assistant-layout">
+    <article class="card chat-card">
+      <div class="chat" id="chat">
+        <div class="msg bot">
+          <div class="avatar">AI</div>
+          <div class="bubble">
+            Bonjour ! Je suis l'assistant <strong>SmartSense AI</strong>.<br>
+            Je réponds à partir des mesures réelles du capteur DHT11 : température, humidité, tendances, risques, anomalies et alertes.
+          </div>
+        </div>
+      </div>
+
+      <form class="chat-input" id="chat-form" autocomplete="off">
+        {% csrf_token %}
+        <input type="text" id="question" placeholder="Ex. : La température est-elle stable ?" maxlength="500" required>
+        <button class="btn" type="submit" id="send">
+          <svg viewBox="0 0 24 24"><path d="M2 21 23 12 2 3v7l15 2-15 2v7Z"/></svg>
+          Envoyer
+        </button>
+      </form>
+    </article>
+
+    <aside class="card suggestions-card">
+      <div class="card-head"><h2>Questions suggérées</h2></div>
+      <div class="suggestions" id="suggestions">
+        <button class="sugg">Quelle est la température actuelle ?</button>
+        <button class="sugg">Quelle était la température maximale aujourd'hui ?</button>
+        <button class="sugg">La température est-elle stable ?</button>
+        <button class="sugg">Est-ce que la température risque de dépasser {{ threshold }} °C ?</button>
+        <button class="sugg">Y a-t-il des anomalies ?</button>
+        <button class="sugg">Quelles sont les dernières alertes ?</button>
+        <button class="sugg">Fais-moi un résumé des dernières 24 heures</button>
+        <button class="sugg">Quelle est l'humidité moyenne sur 7 jours ?</button>
+      </div>
+      <p class="muted small" style="margin-top:14px">
+        Fonctionne sans service externe ni clé API : chaque réponse est calculée à partir de la base de données.
+      </p>
+    </aside>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script>window.SMARTSENSE_ASSISTANT = { url: "{% url 'api-assistant' %}" };</script>
+  <script src="{% static 'dashboard/js/assistant.js' %}"></script>
+{% endblock %}

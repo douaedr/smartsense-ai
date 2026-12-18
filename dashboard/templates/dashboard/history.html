@@ -1,0 +1,96 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block subtitle %}Historique complet, statistiques et export des mesures{% endblock %}
+
+{% block content %}
+  <!-- Filtres -->
+  <article class="card filters">
+    <div class="filters-row">
+      <div class="field">
+        <label for="f-from">Du</label>
+        <input type="date" id="f-from">
+      </div>
+      <div class="field">
+        <label for="f-to">Au</label>
+        <input type="date" id="f-to">
+      </div>
+      <div class="quick">
+        <button class="chip" data-range="0">Aujourd'hui</button>
+        <button class="chip" data-range="7">7 jours</button>
+        <button class="chip" data-range="30">30 jours</button>
+        <button class="chip active" data-range="all">Tout</button>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btn-apply">Appliquer</button>
+        <a class="btn ghost" id="btn-csv" href="#">
+          <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2Zm7-2 5-5-1.4-1.4L13 14.2V4h-2v10.2l-2.6-2.6L7 13l5 5Z"/></svg>
+          CSV
+        </a>
+        <a class="btn ghost" id="btn-pdf" href="#" target="_blank">
+          <svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 12v2h8v-2H8Zm0 4v2h8v-2H8Z"/></svg>
+          PDF
+        </a>
+      </div>
+    </div>
+  </article>
+
+  <!-- Résumé de la période -->
+  <div class="grid cards-kpi">
+    <div class="kpi"><span class="kpi-label">Mesures sur la période</span><span class="kpi-value" id="h-count">--</span></div>
+    <div class="kpi"><span class="kpi-label">Température min / moy / max</span><span class="kpi-value" id="h-temp">--</span></div>
+    <div class="kpi"><span class="kpi-label">Humidité min / moy / max</span><span class="kpi-value" id="h-hum">--</span></div>
+    <div class="kpi"><span class="kpi-label">Dépassements du seuil</span><span class="kpi-value warn" id="h-above">--</span></div>
+  </div>
+
+  <!-- Statistiques agrégées -->
+  <article class="card">
+    <div class="card-head">
+      <h2>Statistiques</h2>
+      <div class="tabs" id="period-tabs">
+        <button class="tab active" data-period="day">Jour</button>
+        <button class="tab" data-period="week">Semaine</button>
+        <button class="tab" data-period="month">Mois</button>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart-agg"></canvas></div>
+    <div class="table-wrap" style="margin-top:16px">
+      <table class="table">
+        <thead><tr><th>Période</th><th>Mesures</th><th>Temp. min</th><th>Temp. moy</th><th>Temp. max</th><th>Hum. moy</th></tr></thead>
+        <tbody id="agg-body"><tr><td colspan="6" class="muted">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+  </article>
+
+  <!-- Historique paginé -->
+  <article class="card">
+    <div class="card-head">
+      <h2>Historique des mesures</h2>
+      <span class="muted small" id="h-range">—</span>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>#</th><th>Date et heure</th><th>Température</th><th>Humidité</th><th>État</th></tr></thead>
+        <tbody id="h-body"><tr><td colspan="5" class="muted">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button class="btn ghost" id="p-prev">← Précédent</button>
+      <span class="muted small" id="p-info">Page 1 / 1</span>
+      <button class="btn ghost" id="p-next">Suivant →</button>
+    </div>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{% static 'dashboard/vendor/chart.umd.min.js' %}"></script>
+  <script>
+    window.SMARTSENSE_HISTORY = {
+      historyUrl: "{% url 'api-history' %}",
+      aggUrl: "{% url 'api-history-aggregate' %}",
+      csvUrl: "{% url 'history-csv' %}",
+      printUrl: "{% url 'history-print' %}"
+    };
+  </script>
+  <script src="{% static 'dashboard/js/history.js' %}"></script>
+{% endblock %}

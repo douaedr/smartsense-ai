@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>SmartSense AI · Rapport des mesures</title>
+  <style>
+    body { font-family: "Segoe UI", system-ui, sans-serif; color: #111827; margin: 32px; font-size: 12px; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #14b8a6; padding-bottom: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 22px; }
+    h1 span { color: #14b8a6; }
+    .sub { color: #6b7280; margin-top: 4px; }
+    .meta { text-align: right; color: #6b7280; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+    .kpi { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; }
+    .kpi .l { color: #6b7280; font-size: 11px; }
+    .kpi .v { font-size: 16px; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; background: #f3f4f6; padding: 6px 8px; font-size: 11px; }
+    td { padding: 5px 8px; border-bottom: 1px solid #f3f4f6; }
+    tr.hot td { color: #b91c1c; font-weight: 600; }
+    .note { color: #6b7280; margin-top: 10px; }
+    .noprint { margin-bottom: 16px; }
+    .noprint button { padding: 8px 14px; border: 0; border-radius: 8px; background: #14b8a6; color: #fff; cursor: pointer; }
+    @media print { .noprint { display: none; } body { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div class="noprint">
+    <button onclick="window.print()">Imprimer / Enregistrer en PDF</button>
+  </div>
+
+  <header>
+    <div>
+      <h1>SmartSense <span>AI</span> · Rapport des mesures</h1>
+      <div class="sub">Capteur DHT11 · ESP8266 —
+        Période : {% if d_from %}du {{ d_from|date:"d/m/Y" }}{% else %}depuis le début{% endif %}
+        {% if d_to %}au {{ d_to|date:"d/m/Y" }}{% else %}à aujourd'hui{% endif %}
+      </div>
+    </div>
+    <div class="meta">Généré le {{ generated|date:"d/m/Y H:i" }}<br>Seuil d'alerte : {{ threshold }} °C</div>
+  </header>
+
+  <div class="kpis">
+    <div class="kpi"><div class="l">Mesures</div><div class="v">{{ summary.count }}</div></div>
+    <div class="kpi"><div class="l">Température min / moy / max</div><div class="v">{{ summary.temp_min|default:"--" }} / {{ summary.temp_avg|default:"--" }} / {{ summary.temp_max|default:"--" }} °C</div></div>
+    <div class="kpi"><div class="l">Humidité min / moy / max</div><div class="v">{{ summary.hum_min|default:"--" }} / {{ summary.hum_avg|default:"--" }} / {{ summary.hum_max|default:"--" }} %</div></div>
+    <div class="kpi"><div class="l">Dépassements du seuil</div><div class="v">{{ above }}</div></div>
+  </div>
+
+  <table>
+    <thead><tr><th>#</th><th>Date et heure</th><th>Température (°C)</th><th>Humidité (%)</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+        <tr{% if r.temp > threshold %} class="hot"{% endif %}>
+          <td>{{ r.id }}</td>
+          <td>{{ r.dt|date:"d/m/Y H:i:s" }}</td>
+          <td>{{ r.temp|floatformat:1 }}</td>
+          <td>{{ r.hum|floatformat:1 }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4">Aucune mesure sur cette période.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if truncated %}<p class="note">Seules les {{ limit }} mesures les plus récentes sont affichées. Utilisez l'export CSV pour l'historique complet.</p>{% endif %}
+
+  <script>window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });</script>
+</body>
+</html>

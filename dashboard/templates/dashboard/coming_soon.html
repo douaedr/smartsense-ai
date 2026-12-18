@@ -1,0 +1,26 @@
+{% extends "dashboard/base.html" %}
+
+{% block subtitle %}Module en préparation{% endblock %}
+
+{% block content %}
+  <article class="card coming">
+    <div class="coming-badge">Étape {{ etape }}</div>
+    <h2>{{ title }}</h2>
+    <p class="muted">{{ description }}</p>
+    <p class="small muted">Cette page sera développée dans une prochaine étape du projet.</p>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    // Indicateur de connexion minimal sur les pages pas encore développées
+    fetch("{% url 'api-stats' %}?limit=10").then(function (r) {
+      var t = document.getElementById("live-text"), p = document.getElementById("live-pill");
+      if (r.ok) { t.textContent = "API connectée"; p.classList.add("ok"); }
+      else { t.textContent = "Erreur API"; p.classList.add("err"); }
+    }).catch(function () {
+      document.getElementById("live-text").textContent = "Hors ligne";
+      document.getElementById("live-pill").classList.add("err");
+    });
+  </script>
+{% endblock %}

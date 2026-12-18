@@ -1,0 +1,52 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block subtitle %}Historique des alertes Gmail · Telegram · ntfy · actualisation toutes les 10 s{% endblock %}
+
+{% block content %}
+  <div class="grid cards-kpi">
+    <div class="kpi"><span class="kpi-label">Alertes au total</span><span class="kpi-value" id="a-total">--</span></div>
+    <div class="kpi"><span class="kpi-label">Dernières 24 h</span><span class="kpi-value warn" id="a-24h">--</span></div>
+    <div class="kpi"><span class="kpi-label">Alertes critiques</span><span class="kpi-value err" id="a-critical">--</span></div>
+    <div class="kpi"><span class="kpi-label">Taux de livraison</span><span class="kpi-value ok" id="a-rate">--</span></div>
+  </div>
+
+  <article class="card rules">
+    <div class="card-head"><h2>Règles actives</h2></div>
+    <div class="rules-grid">
+      <div class="rule">
+        <span class="rule-dot on"></span>
+        <div><strong>Seuil de température</strong><div class="muted small">Alerte si température &gt; <span id="r-threshold">{{ threshold }}</span> °C · critique à partir de +5 °C</div></div>
+      </div>
+      <div class="rule">
+        <span class="rule-dot on"></span>
+        <div><strong>Anti-spam (cooldown)</strong><div class="muted small">Une alerte du même type au maximum toutes les <span id="r-cooldown">{{ cooldown }}</span> min</div></div>
+      </div>
+      <div class="rule">
+        <span class="rule-dot"></span>
+        <div><strong>Anomalie IA</strong><div class="muted small">Isolation Forest · étape 5</div></div>
+      </div>
+      <div class="rule">
+        <span class="rule-dot"></span>
+        <div><strong>Risque prédit</strong><div class="muted small">Random Forest · étape 6</div></div>
+      </div>
+    </div>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Historique des alertes</h2><span class="muted small">50 plus récentes</span></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Date et heure</th><th>Type</th><th>Gravité</th><th>Température</th><th>Humidité</th><th>Canaux</th></tr>
+        </thead>
+        <tbody id="alerts-body"><tr><td colspan="6" class="muted">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+  <script>window.SMARTSENSE_ALERTS = { url: "{% url 'api-alerts' %}" };</script>
+  <script src="{% static 'dashboard/js/alerts.js' %}"></script>
+{% endblock %}

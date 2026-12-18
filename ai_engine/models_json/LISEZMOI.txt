@@ -1,0 +1,4 @@
+Placez ici les deux fichiers exportes par le notebook Google Colab :
+  - isolation_forest.json
+  - random_forest.json
+Puis redemarrez le serveur Django.
