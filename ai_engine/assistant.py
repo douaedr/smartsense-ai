@@ -14,11 +14,11 @@ import statistics
 import unicodedata
 from datetime import datetime, time as dtime, timedelta
 
-from django.conf import settings
 from django.db.models import Avg, Count, Max, Min
 from django.utils import timezone
 
 from DHT.models import Dht11
+from reglages.services import filtre_hors_seuils, get_reglages, hors_seuils, plage_texte
 
 UNITS = {"temp": "°C", "hum": "%"}
 NAMES = {"temp": "température", "hum": "humidité"}
@@ -37,7 +37,7 @@ def _valid():
 
 
 def _threshold():
-    return float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+    return get_reglages().temp_max
 
 
 def _fmt(v, metric):
@@ -141,7 +141,7 @@ def intent_current(q):
     if m is None:
         return _no_data()
     th = _threshold()
-    state = "au-dessus du seuil ⚠️" if m.temp > th else ("proche du seuil" if m.temp > th - 2 else "dans la normale")
+    state = "hors des seuils ⚠️" if hors_seuils(m.temp) else ("proche du seuil" if m.temp > th - 2 else "dans la normale")
     return (f"Dernière mesure ({_fmt_dt(m.dt)}, {_ago(m.dt)}) :\n"
             f"• Température : **{_fmt(m.temp, 'temp')}** — {state} (seuil {th:g} °C)\n"
             f"• Humidité : **{_fmt(m.hum, 'hum')}**")
@@ -231,7 +231,7 @@ def intent_risk(q):
     current = points[-1][1]
     slope = _slope_per_hour(points)
     method = ("\n_Méthode : extrapolation de la tendance linéaire récente. "
-              "La prédiction par Random Forest sera ajoutée à l'étape 6._")
+              "La page AI Analytics affiche la prévision utilisée pour les alertes préventives._")
     if current > th:
         return f"La température est **déjà au-dessus du seuil** : {current:.1f} °C > {th:g} °C. ⚠️" + method
     if slope is None or slope <= 0.05:
@@ -316,13 +316,12 @@ def intent_summary(q):
                        hmin=Min("hum"), hmax=Max("hum"), havg=Avg("hum"))
     if not agg["n"]:
         return "Aucune mesure sur les dernières 24 h. " + intent_current(q)
-    th = _threshold()
-    above = qs.filter(temp__gt=th).count()
+    above = qs.filter(filtre_hors_seuils()).count()
     lines = [
         f"**Résumé des dernières 24 h** ({agg['n']} mesures) :",
         f"• Température : moyenne **{_fmt(agg['tavg'], 'temp')}**, min {_fmt(agg['tmin'], 'temp')}, max {_fmt(agg['tmax'], 'temp')}",
         f"• Humidité : moyenne **{_fmt(agg['havg'], 'hum')}**, min {_fmt(agg['hmin'], 'hum')}, max {_fmt(agg['hmax'], 'hum')}",
-        f"• Dépassements du seuil de {th:g} °C : **{above}** mesure(s)",
+        f"• Mesures hors de la plage {plage_texte()} : **{above}**",
     ]
     try:
         from notifications.models import Alert

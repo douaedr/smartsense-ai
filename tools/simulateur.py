@@ -1,23 +1,21 @@
 """
 Simulateur DHT11 pour SmartSense AI (developpement uniquement).
 
-Envoie des mesures realistes sur /post/, exactement comme le ferait l'ESP8266.
-N'utilise que la bibliotheque standard Python (pas de NumPy).
+Envoie des mesures comme le ferait la carte : par MQTT (--mqtt) ou par POST /post/.
 
 ATTENTION : ces donnees sont SIMULEES. Elles servent a tester l'interface.
 Elles ne doivent pas servir a entrainer les modeles IA presentes au jury.
 
-Exemples (depuis le dossier qui contient manage.py, serveur Django lance) :
-    python tools\\simulateur.py                  -> 1 mesure toutes les 5 s, temperatures normales
-    python tools\\simulateur.py --interval 2     -> 1 mesure toutes les 2 s
-    python tools\\simulateur.py --count 30       -> s'arrete apres 30 mesures
-    python tools\\simulateur.py --chaud          -> depasse le seuil (DECLENCHE LES ALERTES)
-    python tools\\simulateur.py --key MA_CLE     -> si DEVICE_API_KEY est rempli dans .env
-    python tools\\simulateur.py --url https://IDENTIFIANT.pythonanywhere.com/post/ --key MA_CLE
+Avec Docker (rien a installer sur le PC) :
+    docker compose exec mesures python tools/simulateur.py --mqtt --count 5
+    docker compose exec mesures python tools/simulateur.py --mqtt --chaud --interval 3 --count 15
+    docker compose exec mesures python tools/simulateur.py --mqtt --temp 22 --count 1   (retour a la normale)
+Options : --interval SECONDES, --count N (0 = infini), --chaud, --temp VALEUR, --url, --key
 """
 import argparse
 import json
 import math
+import os
 import random
 import time
 import urllib.error
@@ -34,6 +32,14 @@ def envoyer(url, temp, hum, key=""):
         return rep.status
 
 
+def envoyer_mqtt(temp, hum):
+    import paho.mqtt.publish as publish
+    user = os.getenv("MQTT_USER")
+    publish.single("sensors/simulateur/dht11", json.dumps({"temp": temp, "hum": hum}), qos=1,
+                   hostname=os.getenv("MQTT_HOST", "127.0.0.1"),
+                   auth={"username": user, "password": os.getenv("MQTT_PASSWORD", "")} if user else None)
+
+
 def main():
     p = argparse.ArgumentParser(description="Simulateur DHT11 -> /post/")
     p.add_argument("--url", default="http://127.0.0.1:8000/post/")
@@ -42,10 +48,12 @@ def main():
     p.add_argument("--key", default="", help="valeur de DEVICE_API_KEY si elle est definie dans .env")
     p.add_argument("--chaud", action="store_true",
                    help="fait monter la temperature au-dessus de 25 C (declenche les alertes)")
+    p.add_argument("--mqtt", action="store_true", help="passe par le broker MQTT, comme la carte")
+    p.add_argument("--temp", type=float, help="temperature fixe")
     args = p.parse_args()
 
     print("=== Simulateur SmartSense AI (donnees SIMULEES) ===")
-    print(f"Cible : {args.url} | intervalle : {args.interval} s | Ctrl + C pour arreter")
+    print(f"Cible : {'MQTT' if args.mqtt else args.url} | intervalle : {args.interval} s | Ctrl + C pour arreter")
     if args.chaud:
         print("Mode --chaud : la temperature va depasser le seuil, des alertes vont partir.")
 
@@ -56,10 +64,17 @@ def main():
             base = 22.0 + 1.8 * math.sin(i / 20.0)
             if args.chaud:
                 base = 24.0 + min(i * 0.25, 6.0)
-            temp = round(base + random.uniform(-0.3, 0.3), 1)
+            temp = args.temp if args.temp is not None else round(base + random.uniform(-0.3, 0.3), 1)
             hum = round(50.0 + 8.0 * math.sin(i / 25.0 + 1.0) + random.uniform(-1.0, 1.0), 1)
 
             try:
+                if args.mqtt:
+                    envoyer_mqtt(temp, hum)
+                    print(f"[{i + 1}] temp={temp} C  hum={hum} %  -> MQTT", flush=True)
+                    i += 1
+                    if args.count == 0 or i < args.count:
+                        time.sleep(args.interval)
+                    continue
                 code = envoyer(args.url, temp, hum, args.key)
                 print(f"[{i + 1}] temp={temp} C  hum={hum} %  -> HTTP {code}")
             except urllib.error.HTTPError as e:

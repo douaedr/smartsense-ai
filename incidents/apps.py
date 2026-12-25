@@ -5,3 +5,6 @@ class IncidentsConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "incidents"
     verbose_name = "SmartSense AI - Incidents et opérateurs"
+
+    def ready(self):
+        from . import signals  # noqa: F401

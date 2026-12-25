@@ -1,7 +1,7 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
 
-{% block subtitle %}Historique des alertes Gmail · Telegram · ntfy · actualisation toutes les 10 s{% endblock %}
+{% block subtitle %}Historique des alertes Gmail · Telegram · ntfy · navigateur · actualisation toutes les 10 s{% endblock %}
 
 {% block content %}
   <div class="grid cards-kpi">
@@ -16,19 +16,19 @@
     <div class="rules-grid">
       <div class="rule">
         <span class="rule-dot on"></span>
-        <div><strong>Seuil de température</strong><div class="muted small">Alerte si température &gt; <span id="r-threshold">{{ threshold }}</span> °C · critique à partir de +5 °C</div></div>
+        <div><strong>Seuil de température</strong><div class="muted small">Alerte hors de la plage <span id="r-threshold">{{ plage }}</span> · critique à 5 °C d'écart</div></div>
       </div>
       <div class="rule">
         <span class="rule-dot on"></span>
         <div><strong>Anti-spam (cooldown)</strong><div class="muted small">Une alerte du même type au maximum toutes les <span id="r-cooldown">{{ cooldown }}</span> min</div></div>
       </div>
       <div class="rule">
-        <span class="rule-dot"></span>
-        <div><strong>Anomalie IA</strong><div class="muted small">Isolation Forest · étape 5</div></div>
+        <span class="rule-dot on"></span>
+        <div><strong>Anomalie IA</strong><div class="muted small">Isolation Forest · si une mesure au moins toutes les 5 min</div></div>
       </div>
       <div class="rule">
-        <span class="rule-dot"></span>
-        <div><strong>Risque prédit</strong><div class="muted small">Random Forest · étape 6</div></div>
+        <span class="rule-dot on"></span>
+        <div><strong>Alerte préventive</strong><div class="muted small">Mesure normale, mais prévision hors seuil</div></div>
       </div>
     </div>
   </article>

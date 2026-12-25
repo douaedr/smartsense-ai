@@ -30,7 +30,7 @@
     $("a-24h").textContent = s.last_24h;
     $("a-critical").textContent = s.critical;
     $("a-rate").textContent = s.delivery_rate === null ? "--" : s.delivery_rate + " %";
-    $("r-threshold").textContent = d.threshold;
+    $("r-threshold").textContent = d.range;
     $("r-cooldown").textContent = d.cooldown_minutes;
 
     var pill = $("live-pill");

@@ -1,0 +1,12 @@
+.git
+.env
+venv
+.venv
+env
+**/__pycache__
+db.sqlite3*
+vapid_private.pem
+staticfiles
+arduino
+*.zip
+*.csv

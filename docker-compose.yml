@@ -1,0 +1,68 @@
+# docker compose up -d --build                       lance tout
+# docker compose --profile lien-public up -d         ajoute un lien HTTPS public temporaire
+name: smartsense
+
+x-app: &app
+  build: .
+  image: smartsense-app
+  env_file: .env
+  environment: &app-env
+    DEBUG: "False"
+    ALLOWED_HOSTS: "*"
+    CSRF_TRUSTED_ORIGINS: "https://*.trycloudflare.com"
+    DB_PATH: /data/db.sqlite3
+    VAPID_KEY_FILE: /data/vapid_private.pem
+    MQTT_HOST: broker
+    MQTT_USER: esp8266
+    MQTT_PASSWORD: ${MQTT_PASSWORD:?Ajoutez MQTT_PASSWORD dans le fichier .env}
+  volumes:
+    - donnees:/data
+  restart: unless-stopped
+
+services:
+  broker:            # Mosquitto : reçoit les messages de la carte ESP8266
+    image: eclipse-mosquitto:2
+    ports: ["1883:1883"]
+    environment:
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Ajoutez MQTT_PASSWORD dans le fichier .env}
+    command:
+      - sh
+      - -c
+      - >-
+        rm -f /tmp/mosquitto_passwd &&
+        mosquitto_passwd -b -c /tmp/mosquitto_passwd esp8266 "$$MQTT_PASSWORD" &&
+        chown mosquitto:mosquitto /tmp/mosquitto_passwd &&
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto:/mosquitto/data
+    restart: unless-stopped
+
+  web:               # Django : application des opérateurs + /admin/
+    <<: *app
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/accounts/login/', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  mesures:           # Django : lit les mesures sur MQTT, ouvre et ferme les incidents
+    <<: *app
+    command: ["python", "manage.py", "mqtt_subscriber"]
+    depends_on:
+      web: {condition: service_healthy}
+      broker: {condition: service_started}
+
+  tunnel:            # facultatif : lien https://....trycloudflare.com
+    image: cloudflare/cloudflared:latest
+    profiles: ["lien-public"]
+    command: tunnel --no-autoupdate --url http://web:8000
+    depends_on:
+      web: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  donnees:
+  mosquitto:

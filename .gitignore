@@ -1,5 +1,6 @@
 # Secrets
 .env
+vapid_private.pem
 
 # Environnements Python
 venv/
@@ -11,6 +12,7 @@ __pycache__/
 # Base de donnees locale et sauvegardes
 db.sqlite3
 *.sqlite3
+*.sqlite3-*
 
 # Fichiers generes
 staticfiles/

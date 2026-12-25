@@ -1,6 +1,1 @@
-import DHT
-from django.contrib import admin
-from DHT import models
-
-# Register your models here.
-admin.site.register(models.Dht11)
+# Les mesures ne sont pas gérées dans /admin/ : l'administrateur s'occupe des comptes et des réglages.

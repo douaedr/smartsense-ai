@@ -12,9 +12,9 @@ from django.http import JsonResponse
 from django.utils import timezone
 
 from DHT.models import Dht11
+from reglages.services import (filtre_hors_seuils, get_reglages, hors_ligne_apres, hors_seuils,
+                               intervalle_texte, plage_texte)
 
-# Au-dela de ce delai sans nouvelle mesure, le capteur est considere hors ligne.
-OFFLINE_AFTER_SECONDS = 5 * 60
 # Humidite au-dessus de laquelle on signale un avertissement.
 HUMIDITY_WARNING = 70.0
 
@@ -28,28 +28,29 @@ def _round(value, digits=1):
     return round(value, digits) if value is not None else None
 
 
-def _environment_status(latest, threshold, now):
+def _environment_status(latest, reglages, now):
     """Etat global de l'environnement, affiche sur le dashboard."""
     if latest is None:
-        return {"code": "no_data", "label": "Aucune donnee",
-                "detail": "Aucune mesure n'a encore ete recue."}
+        return {"code": "no_data", "label": "Aucune donnée",
+                "detail": "Aucune mesure n'a encore été reçue."}
 
     age = (now - latest.dt).total_seconds() if latest.dt else None
-    if age is not None and age > OFFLINE_AFTER_SECONDS:
+    threshold = reglages.temp_max
+    if age is not None and age > hors_ligne_apres(reglages):
         return {"code": "offline", "label": "Capteur hors ligne",
-                "detail": "Aucune mesure recue depuis plus de 5 minutes."}
+                "detail": f"Deux mesures manquées (une mesure attendue toutes les {intervalle_texte(reglages)})."}
 
-    if latest.temp > threshold:
+    if hors_seuils(latest.temp, reglages):
         return {"code": "critical", "label": "Critique",
-                "detail": f"Temperature au-dessus du seuil de {threshold:g} C."}
+                "detail": f"Température hors de la plage autorisée ({plage_texte(reglages)})."}
     if latest.temp > threshold - 2:
         return {"code": "warning", "label": "Vigilance",
-                "detail": f"Temperature proche du seuil de {threshold:g} C."}
+                "detail": f"Température proche du seuil de {threshold:g} C."}
     if latest.hum > HUMIDITY_WARNING:
         return {"code": "warning", "label": "Vigilance",
-                "detail": f"Humidite elevee (> {HUMIDITY_WARNING:g} %)."}
+                "detail": f"Humidité élevée (> {HUMIDITY_WARNING:g} %)."}
     return {"code": "normal", "label": "Normal",
-            "detail": "Temperature et humidite dans les valeurs attendues."}
+            "detail": "Température et humidité dans les valeurs attendues."}
 
 
 def stats(request):
@@ -66,7 +67,8 @@ def stats(request):
         limit = 60
     limit = max(10, min(limit, 1000))
 
-    threshold = float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+    reglages = get_reglages()
+    threshold = reglages.temp_max
     now = timezone.now()
     qs = _valid_measures()
 
@@ -89,7 +91,7 @@ def stats(request):
         count=Count("id"),
     )
 
-    above = period_qs.filter(temp__gt=threshold).count()
+    above = period_qs.filter(filtre_hors_seuils(reglages)).count()
 
     series = list(
         qs.order_by("-dt", "-id").values("id", "temp", "hum", "dt")[:limit]
@@ -107,6 +109,8 @@ def stats(request):
     data = {
         "server_time": now.isoformat(),
         "threshold": threshold,
+        "threshold_min": reglages.temp_min,
+        "interval_text": intervalle_texte(reglages),
         "total_measures": qs.count(),
         "latest": None if latest is None else {
             "id": latest.id,
@@ -115,7 +119,7 @@ def stats(request):
             "dt": latest.dt.isoformat() if latest.dt else None,
             "age_seconds": int((now - latest.dt).total_seconds()) if latest.dt else None,
         },
-        "status": _environment_status(latest, threshold, now),
+        "status": _environment_status(latest, reglages, now),
         "period": period,
         "stats": {
             "temp_max": _round(agg["temp_max"]),
@@ -175,7 +179,7 @@ def alerts(request):
 
     data = {
         "server_time": now.isoformat(),
-        "threshold": float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0)),
+        "range": plage_texte(),
         "cooldown_minutes": int(getattr(settings, "ALERT_COOLDOWN_MINUTES", 10)),
         "summary": {
             "total": Alert.objects.count(),
@@ -197,20 +201,26 @@ from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from django.utils.dateparse import parse_date
 
 
-def filtered_measures(request):
-    """
-    Mesures valides filtrees par ?from=AAAA-MM-JJ&to=AAAA-MM-JJ (dates incluses).
-    Renvoie (queryset, date_from, date_to).
-    """
-    qs = _valid_measures()
-    d_from = parse_date(request.GET.get("from") or "")
-    d_to = parse_date(request.GET.get("to") or "")
+def _between(qs, field, request):
+    """Filtre ?from=AAAA-MM-JJ&to=AAAA-MM-JJ (dates incluses). Renvoie (queryset, date_from, date_to)."""
+    def lire(nom):
+        try:
+            return parse_date(request.GET.get(nom) or "")
+        except ValueError:  # date impossible, par exemple 2026-02-31
+            return None
+    d_from, d_to = lire("from"), lire("to")
     tz = timezone.get_current_timezone()
     if d_from:
-        qs = qs.filter(dt__gte=timezone.make_aware(datetime.combine(d_from, dtime.min), tz))
+        qs = qs.filter(**{field + "__gte": timezone.make_aware(datetime.combine(d_from, dtime.min), tz)})
     if d_to:
-        qs = qs.filter(dt__lt=timezone.make_aware(datetime.combine(d_to + timedelta(days=1), dtime.min), tz))
+        fin = timezone.make_aware(datetime.combine(d_to + timedelta(days=1), dtime.min), tz)
+        qs = qs.filter(**{field + "__lt": fin})
     return qs, d_from, d_to
+
+
+def filtered_measures(request):
+    """Mesures valides de la période demandée."""
+    return _between(_valid_measures(), "dt", request)
 
 
 def _range_summary(qs):
@@ -244,18 +254,19 @@ def history(request):
     start = (page - 1) * page_size
 
     rows = qs.order_by("-dt", "-id").values("id", "temp", "hum", "dt")[start:start + page_size]
-    threshold = float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+    threshold = get_reglages().temp_max
 
     return JsonResponse({
         "from": d_from.isoformat() if d_from else None,
         "to": d_to.isoformat() if d_to else None,
         "threshold": threshold,
+        "threshold_min": get_reglages().temp_min,
         "page": page,
         "pages": pages,
         "page_size": page_size,
         "total": total,
         "summary": _range_summary(qs),
-        "above_threshold": qs.filter(temp__gt=threshold).count(),
+        "above_threshold": qs.filter(filtre_hors_seuils()).count(),
         "items": [
             {"id": r["id"], "temp": _round(r["temp"]), "hum": _round(r["hum"]),
              "dt": r["dt"].isoformat() if r["dt"] else None}
@@ -350,7 +361,7 @@ def analytics(request):
         limit = 200
     limit = max(30, min(limit, 1000))
 
-    threshold = float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+    threshold = get_reglages().temp_max
     status = ai.models_status()
     series = ai.analyze_series(limit)
 
@@ -371,11 +382,14 @@ def analytics(request):
             "is_anomaly": r["is_anomaly"],
             "pred": _round(r["pred"]),
             "pred_dt": r["pred_dt"].isoformat() if r["pred_dt"] else None,
+            "methode": r["methode"],
         }
 
     anomalies = [r for r in series if r["is_anomaly"]]
     data.update({
         "latest": ser(last),
+        "latest_pred_out": last["pred"] is not None and hors_seuils(last["pred"]),
+        "models_used": last["methode"] != "Tendance",
         "risk": {"score": score, "level": level},
         "trend": {"slope_per_hour": None if slope is None else round(slope, 3),
                   "text": stability_text(pts, label) if len(pts) >= 3 else None},
@@ -401,14 +415,14 @@ def _json_body(request):
 def incidents_current(request):
     """GET /api/incidents/current/ : incident en cours (ou null), opérateur connecté, configuration."""
     from incidents import services as inc_svc
-    from incidents.models import Incident, Operator
+    from incidents.models import Incident
 
     me = inc_svc.get_operator(request.user)
     n2, n3 = inc_svc.level_limits()
     current = inc_svc.open_incident()
-    counts = {lv: Operator.objects.filter(level=lv, active=True).count() for lv in (1, 2, 3)}
+    counts = {lv: inc_svc.active_operators().filter(level=lv).count() for lv in (1, 2, 3)}
     return JsonResponse({
-        "threshold": float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0)),
+        "threshold": get_reglages().temp_max,
         "levels": {"n2": n2, "n3": n3, "operators_per_level": counts},
         "me": inc_svc.serialize_operator(me) if me else None,
         "stats": {"total": Incident.objects.count(),
@@ -448,76 +462,90 @@ def incident_ack(request, incident_id):
     data, err = _json_body(request)
     if err:
         return err
-    inc_svc.save_ack(incident, me, data.get("acknowledged"), data.get("comment"))
+    error = inc_svc.save_ack(incident, me, data.get("acknowledged"), data.get("comment"))
+    if error:
+        return JsonResponse({"error": error}, status=400)
+    incident.refresh_from_db()
     return JsonResponse({"ok": True, "incident": inc_svc.serialize(incident)})
 
 
-def _manager_only(request):
-    from incidents import services as inc_svc
-    if not inc_svc.is_manager(request.user):
-        return JsonResponse({"error": "Réservé au responsable."}, status=403)
-    return None
+# ====================================================================
+#  Journal et messages entre opérateurs
+# ====================================================================
+
+def filtered_journal(request):
+    """Lignes du journal filtrées par ?kind=&from=&to= (dates incluses), ordre chronologique."""
+    from incidents.models import JournalEntry
+
+    qs = JournalEntry.objects.all()
+    kind = request.GET.get("kind")
+    if kind in dict(JournalEntry.KIND_CHOICES):
+        qs = qs.filter(kind=kind)
+    return _between(qs, "created_at", request)
 
 
-def operators_api(request):
+def journal_api(request):
+    """GET /api/journal/?kind=&from=&to=&limit=200 : lignes les plus récentes d'abord."""
+    from incidents.services import serialize_entry
+
+    try:
+        limit = max(1, min(int(request.GET.get("limit", 200)), 1000))
+    except (TypeError, ValueError):
+        limit = 200
+    qs, _, _ = filtered_journal(request)
+    return JsonResponse({"total": qs.count(),
+                         "entries": [serialize_entry(e) for e in qs.order_by("-id")[:limit]]})
+
+
+def messages_api(request):
     """
-    GET  /api/operators/  : liste des opérateurs (responsable uniquement)
-    POST /api/operators/  : création d'un compte opérateur
+    GET  /api/messages/  : 50 derniers messages, du plus ancien au plus récent
+    POST /api/messages/  {"text": "..."} : message de l'opérateur connecté
     """
     from incidents import services as inc_svc
-    from incidents.models import Operator
+    from incidents.models import JournalEntry
 
-    denied = _manager_only(request)
-    if denied:
-        return denied
     if request.method == "POST":
+        me = inc_svc.get_operator(request.user)
+        if me is None or not me.active:
+            return JsonResponse({"error": "Votre compte n'est pas un opérateur actif."}, status=403)
         data, err = _json_body(request)
         if err:
             return err
-        op, errors = inc_svc.create_operator(data)
-        if errors:
-            return JsonResponse({"errors": errors}, status=400)
-        return JsonResponse({"ok": True, "operator": inc_svc.serialize_operator(op)}, status=201)
-    return JsonResponse({"operators": [inc_svc.serialize_operator(o)
-                                       for o in Operator.objects.select_related("user")]})
+        text = str(data.get("text") or "").strip()[:500]
+        if not text:
+            return JsonResponse({"error": "Message vide."}, status=400)
+        return JsonResponse({"message": inc_svc.serialize_entry(inc_svc.post_message(me, text))}, status=201)
+
+    last = JournalEntry.objects.filter(kind=JournalEntry.MESSAGE).order_by("-id")[:50]
+    return JsonResponse({"messages": [inc_svc.serialize_entry(e) for e in reversed(last)]})
 
 
-@require_POST
-def operator_update(request, operator_id):
-    """POST /api/operators/<id>/  : modification (rôle, niveau, actif, mot de passe...)"""
-    from incidents import services as inc_svc
-    from incidents.models import Operator
+# ====================================================================
+#  Notifications du navigateur (Web Push)
+# ====================================================================
 
-    denied = _manager_only(request)
-    if denied:
-        return denied
-    try:
-        op = Operator.objects.select_related("user").get(id=operator_id)
-    except Operator.DoesNotExist:
-        return JsonResponse({"error": "Opérateur introuvable"}, status=404)
+def push_api(request):
+    """
+    GET  /api/push/ : clé publique du serveur
+    POST /api/push/ : {"subscription": {...}} active, {"unsubscribe": "<endpoint>"} désactive
+    """
+    from notifications.models import PushSubscription
+    from notifications.webpush import endpoint_ok, public_key
+
+    if request.method != "POST":
+        return JsonResponse({"public_key": public_key()})
     data, err = _json_body(request)
     if err:
         return err
-    errors = inc_svc.update_operator(op, data, request.user)
-    if errors:
-        return JsonResponse({"errors": errors}, status=400)
-    return JsonResponse({"ok": True, "operator": inc_svc.serialize_operator(op)})
-
-
-@require_POST
-def operator_delete(request, operator_id):
-    """POST /api/operators/<id>/delete/"""
-    from incidents import services as inc_svc
-    from incidents.models import Operator
-
-    denied = _manager_only(request)
-    if denied:
-        return denied
-    try:
-        op = Operator.objects.select_related("user").get(id=operator_id)
-    except Operator.DoesNotExist:
-        return JsonResponse({"error": "Opérateur introuvable"}, status=404)
-    error = inc_svc.delete_operator(op, request.user)
-    if error:
-        return JsonResponse({"error": error}, status=400)
-    return JsonResponse({"ok": True})
+    if data.get("unsubscribe"):
+        PushSubscription.objects.filter(user=request.user, endpoint=data["unsubscribe"]).delete()
+        return JsonResponse({"ok": True})
+    sub = data.get("subscription") or {}
+    keys = sub.get("keys") or {}
+    endpoint, p256dh, auth = str(sub.get("endpoint", "")), str(keys.get("p256dh", "")), str(keys.get("auth", ""))
+    if not endpoint_ok(endpoint) or len(endpoint) > 1000 or not (0 < len(p256dh) <= 200 and 0 < len(auth) <= 100):
+        return JsonResponse({"error": "Abonnement invalide."}, status=400)
+    PushSubscription.objects.update_or_create(
+        endpoint=endpoint, defaults={"user": request.user, "p256dh": p256dh, "auth": auth})
+    return JsonResponse({"ok": True}, status=201)

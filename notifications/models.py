@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -11,7 +12,7 @@ class Alert(models.Model):
     TYPE_CHOICES = [
         (TYPE_THRESHOLD, "Seuil dépassé"),
         (TYPE_ANOMALY, "Anomalie IA"),
-        (TYPE_PREDICTION, "Risque prédit"),
+        (TYPE_PREDICTION, "Alerte préventive"),
         (TYPE_ESCALATION, "Escalade opérateur"),
     ]
 
@@ -50,6 +51,7 @@ class AlertDelivery(models.Model):
         ("gmail", "Gmail"),
         ("telegram", "Telegram"),
         ("ntfy", "ntfy"),
+        ("webpush", "Navigateur"),
     ]
     STATUS_CHOICES = [
         ("sent", "Envoyé"),
@@ -67,3 +69,16 @@ class AlertDelivery(models.Model):
 
     def __str__(self):
         return f"{self.get_channel_display()} : {self.get_status_display()}"
+
+
+class PushSubscription(models.Model):
+    """Un navigateur (PC ou téléphone) sur lequel un opérateur a activé les notifications."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
+    endpoint = models.URLField(max_length=1000, unique=True)
+    p256dh = models.CharField(max_length=200)
+    auth = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.user} · {self.endpoint[:40]}"

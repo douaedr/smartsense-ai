@@ -1,0 +1,38 @@
+{% extends "dashboard/base.html" %}
+
+{% block subtitle %}{{ incident.get_status_display }} · ouvert le {{ incident.started_at|date:"d/m/Y à H:i:s" }}{% endblock %}
+
+{% block content %}
+  <article class="card">
+    <div class="card-head">
+      <h2>Résumé</h2>
+      <a class="btn" target="_blank" href="{% url 'incident-report' incident.id %}">Rapport PDF</a>
+    </div>
+    <div class="inc-grid">
+      <div><span class="kpi-label">Début</span><strong>{{ incident.started_at|date:"d/m/Y H:i:s" }}</strong></div>
+      <div><span class="kpi-label">Fin (clôture automatique)</span><strong>{{ incident.ended_at|date:"d/m/Y H:i:s"|default:"en cours" }}</strong></div>
+      <div><span class="kpi-label">Durée</span><strong>{{ incident.duree }}</strong></div>
+      <div><span class="kpi-label">Température min / max</span><strong>{{ incident.temp_min|floatformat:1|default:"--" }} / {{ incident.temp_max|floatformat:1|default:"--" }} °C</strong></div>
+      <div><span class="kpi-label">Mesures hors seuil</span><strong>{{ incident.alert_count }}</strong></div>
+      <div><span class="kpi-label">Niveau atteint</span><strong>{{ incident.level }}</strong></div>
+    </div>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Accusés et commentaires</h2></div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Opérateur</th><th>Niveau</th><th>Prévenu à</th><th>Accusé à</th><th>Commentaire</th></tr></thead>
+      <tbody>{% for a in incident.acks.all %}<tr><td>{{ a.operator.name }}</td><td>{{ a.operator.level }}</td><td>{{ a.notified_at|date:"H:i:s"|default:"—" }}</td><td>{{ a.acknowledged_at|date:"H:i:s"|default:"non accusé" }}</td><td>{{ a.comment|default:"—" }}</td></tr>{% empty %}<tr><td colspan="5" class="muted">Aucun opérateur.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Déroulement</h2></div>
+    <ul class="timeline">
+      {% for e in incident.journal.all %}<li class="k-{{ e.kind }}"><span class="msg-time">{{ e.created_at|date:"H\hi" }}</span> <strong>{{ e.author }}</strong> : {{ e.text }}</li>
+      {% empty %}<li class="muted">Pas de journal pour cet incident (il est antérieur à cette fonction).</li>{% endfor %}
+    </ul>
+  </article>
+{% endblock %}
+
+{% block scripts %}<script>document.getElementById("live-pill").hidden = true;</script>{% endblock %}

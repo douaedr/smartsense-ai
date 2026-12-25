@@ -37,7 +37,7 @@
         {% if d_to %}au {{ d_to|date:"d/m/Y" }}{% else %}à aujourd'hui{% endif %}
       </div>
     </div>
-    <div class="meta">Généré le {{ generated|date:"d/m/Y H:i" }}<br>Seuil d'alerte : {{ threshold }} °C</div>
+    <div class="meta">Généré le {{ generated|date:"d/m/Y H:i" }}<br>Plage autorisée : {{ plage }}</div>
   </header>
 
   <div class="kpis">
@@ -51,7 +51,7 @@
     <thead><tr><th>#</th><th>Date et heure</th><th>Température (°C)</th><th>Humidité (%)</th></tr></thead>
     <tbody>
       {% for r in rows %}
-        <tr{% if r.temp > threshold %} class="hot"{% endif %}>
+        <tr{% if r.temp > threshold or threshold_min is not None and r.temp < threshold_min %} class="hot"{% endif %}>
           <td>{{ r.id }}</td>
           <td>{{ r.dt|date:"d/m/Y H:i:s" }}</td>
           <td>{{ r.temp|floatformat:1 }}</td>

@@ -98,6 +98,7 @@
     setLive(true);
     renderModels(d.models || {});
     if (!d.has_data) return;
+    $("cadence-warning").hidden = d.models_used;
 
     var th = d.threshold, last = d.latest, rf = (d.models || {}).prediction;
 
@@ -113,9 +114,10 @@
     // Prédiction
     if (last.pred !== null) {
       $("pred").textContent = fmt(last.pred);
-      var over = last.pred > th;
-      $("pred-foot").innerHTML = "Dans " + rf.horizon_minutes + " min (vers " + hm(t(last.pred_dt)) + ") · " +
-        (over ? '<strong style="color:var(--danger)">au-dessus du seuil</strong>' : "sous le seuil de " + th + " °C");
+      var over = d.latest_pred_out;
+      var minutes = Math.round((t(last.pred_dt) - t(last.dt)) / 60000);
+      $("pred-foot").innerHTML = esc(last.methode) + " · dans " + minutes + " min (vers " + hm(t(last.pred_dt)) + ") · " +
+        (over ? '<strong style="color:var(--danger)">hors seuil</strong>' : "dans la plage");
     } else {
       $("pred").textContent = "--";
       $("pred-foot").textContent = rf ? "Historique insuffisant" : "Modèle non chargé";
@@ -124,7 +126,7 @@
     // Dernière mesure + anomalie
     $("last-temp").textContent = fmt(last.temp);
     $("anomaly-state").innerHTML = last.anomaly_score === null
-      ? "Isolation Forest non chargé"
+      ? (d.models_used ? "Pas encore assez de mesures" : "Isolation Forest non utilisé à ce rythme")
       : (last.is_anomaly ? '<span class="badge err">Anomalie</span>' : '<span class="badge ok">Normale</span>') +
         " · score " + fmt(last.anomaly_score, 3);
 

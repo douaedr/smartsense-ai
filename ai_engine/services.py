@@ -3,20 +3,52 @@ Services IA de SmartSense AI :
   - analyse d'une serie de mesures (anomalies + predictions)
   - score de risque environnemental (0-100)
   - recommandations intelligentes
-  - alertes IA (anomalie, risque predit) via Gmail / Telegram / ntfy
+  - alertes IA (anomalie, alerte preventive) sur tous les canaux
+
+Alerte preventive (TP Machine Learning Cold Chain, option A) : la mesure actuelle est normale,
+mais la prevision sort des seuils. Les modeles ont ete entraines avec UNE MESURE PAR MINUTE.
+Quand le capteur mesure beaucoup moins souvent (20 min par exemple), leurs entrees n'ont plus
+le meme sens : on ne les utilise pas, et la prevision a +15 min vient de la tendance des
+trois dernieres mesures.
 """
+import statistics
 from datetime import timedelta
 
-from django.conf import settings
-
 from DHT.models import Dht11
+from reglages.services import get_reglages, hors_seuils, plage_texte
 
 from . import features as F
 from . import inference
 
 
-def _threshold():
-    return float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+HORIZON_TENDANCE_MIN = 15   # comme dans le TP
+ECART_MAX_CADENCE = 5       # modele utilisable jusqu'a 5 fois son rythme d'entrainement
+
+
+def cadence_secondes(pts):
+    """Ecart median entre les 6 dernieres mesures."""
+    recents = pts[-6:]
+    ecarts = [(b[0] - a[0]).total_seconds() for a, b in zip(recents, recents[1:])]
+    return statistics.median(ecarts) if ecarts else None
+
+
+def modeles_adaptes(pts, modele):
+    cadence = cadence_secondes(pts)
+    if not modele or cadence is None:
+        return bool(modele)
+    return cadence <= ECART_MAX_CADENCE * float(modele.get("sampling_seconds") or 60)
+
+
+def prevision_tendance(pts, minutes=HORIZON_TENDANCE_MIN):
+    """Droite des moindres carres sur les 3 dernieres mesures, prolongee de `minutes`."""
+    pts = pts[-3:]
+    if len(pts) < 3:
+        return None
+    x = [(p[0] - pts[-1][0]).total_seconds() / 60 for p in pts]
+    if len(set(x)) < 2:
+        return None
+    pente, origine = statistics.linear_regression(x, [p[1] for p in pts])
+    return origine + pente * minutes
 
 
 def _points(limit):
@@ -56,10 +88,13 @@ def models_status():
 def analyze_series(limit=200):
     """
     Applique les deux modeles a chacune des `limit` dernieres mesures.
-    Renvoie une liste de dicts : dt, temp, hum, anomaly_score, is_anomaly, pred, pred_dt.
+    Renvoie une liste de dicts : dt, temp, hum, anomaly_score, is_anomaly, pred, pred_dt, methode.
     """
     iso, rf = inference.anomaly_model(), inference.prediction_model()
     pts = _points(limit + F.MIN_HISTORY)
+    adaptes = modeles_adaptes(pts, iso or rf)
+    if not adaptes:
+        iso = rf = None
     window = (iso or rf or {}).get("window", F.WINDOW)
     horizon_min = rf["horizon_minutes"] if rf else None
 
@@ -67,7 +102,7 @@ def analyze_series(limit=200):
     for i in range(len(pts)):
         dt, temp, hum = pts[i]
         row = {"dt": dt, "temp": temp, "hum": hum,
-               "anomaly_score": None, "is_anomaly": False, "pred": None, "pred_dt": None}
+               "anomaly_score": None, "is_anomaly": False, "pred": None, "pred_dt": None, "methode": None}
         if i >= max(window, 3):
             f = F.features_at(pts, i, window)
             if iso:
@@ -77,7 +112,14 @@ def analyze_series(limit=200):
             if rf:
                 row["pred"] = inference.predict(rf, F.vector(f, rf["features"]))
                 row["pred_dt"] = dt + timedelta(minutes=horizon_min)
+                row["methode"] = "Random Forest"
         out.append(row)
+
+    if out and not adaptes:
+        prev = prevision_tendance(pts)
+        if prev is not None:
+            out[-1].update(pred=prev, methode="Tendance",
+                           pred_dt=pts[-1][0] + timedelta(minutes=HORIZON_TENDANCE_MIN))
     return out[-limit:]
 
 
@@ -98,7 +140,7 @@ def risk_score(temp, pred, is_anomaly, threshold):
         score += 60 * near(temp)
     if is_anomaly:
         score += 15
-    if temp > threshold:
+    if hors_seuils(temp):
         # Seuil deja depasse : le risque est eleve quoi que predise le modele.
         score = max(score, 85)
     score = round(min(100.0, score))
@@ -115,9 +157,12 @@ def recommendations(last, threshold, trend_per_hour=None):
         recs.append(("critical", "Température au-dessus du seuil",
                      f"{temp:.1f} °C > {threshold:g} °C : aérer la pièce, éloigner les sources de chaleur "
                      "et vérifier la climatisation."))
-    elif pred is not None and pred > threshold:
-        recs.append(("warning", "Dépassement prévu",
-                     f"La température devrait atteindre {pred:.1f} °C : anticiper en aérant dès maintenant."))
+    elif hors_seuils(temp):
+        recs.append(("critical", "Température en dessous du seuil bas",
+                     f"{temp:.1f} °C : risque de gel des produits, vérifier le réglage du frigo."))
+    elif pred is not None and hors_seuils(pred):
+        recs.append(("warning", "Alerte préventive",
+                     f"La température devrait atteindre {pred:.1f} °C : vérifier la porte et le frigo dès maintenant."))
     elif temp > threshold - 2:
         recs.append(("warning", "Température proche du seuil",
                      f"{temp:.1f} °C : surveiller l'évolution dans les prochaines minutes."))
@@ -150,13 +195,9 @@ def check_ai(measure):
     Appele a chaque nouvelle mesure (POST /post/).
     Declenche une alerte si :
       - Isolation Forest detecte une anomalie,
-      - Random Forest predit un depassement du seuil (alors que la mesure actuelle est encore sous le seuil).
+      - la prevision sort des seuils alors que la mesure actuelle est encore normale (alerte preventive).
     Le cooldown s'applique par type d'alerte.
     """
-    iso, rf = inference.anomaly_model(), inference.prediction_model()
-    if not iso and not rf:
-        return []
-
     from notifications.models import Alert
     from notifications.services import dispatch_alert
 
@@ -164,20 +205,22 @@ def check_ai(measure):
     if not series:
         return []
     last = series[-1]
-    th = _threshold()
+    reglages = get_reglages()
     sent = []
 
-    if iso and last["is_anomaly"]:
+    if last["is_anomaly"]:
         msg = (f"Anomalie detectee par l'IA (Isolation Forest) : temperature {last['temp']} C, "
                f"humidite {last['hum']} %, score {last['anomaly_score']:.3f}.")
         a = dispatch_alert(Alert.TYPE_ANOMALY, Alert.SEVERITY_WARNING, "Anomalie IA detectee", msg, measure)
         if a:
             sent.append(a)
 
-    if rf and last["pred"] is not None and last["pred"] > th and last["temp"] <= th:
-        msg = (f"Risque predit : la temperature devrait atteindre {last['pred']:.1f} C dans environ "
-               f"{rf['horizon_minutes']:g} min (seuil {th:g} C). Actuellement {last['temp']} C.")
-        a = dispatch_alert(Alert.TYPE_PREDICTION, Alert.SEVERITY_WARNING, "Risque de depassement prevu", msg, measure)
+    if last["pred"] is not None and hors_seuils(last["pred"], reglages) and not hors_seuils(last["temp"], reglages):
+        minutes = (last["pred_dt"] - last["dt"]).total_seconds() / 60
+        msg = (f"Alerte preventive : la temperature est normale ({last['temp']} C) mais devrait atteindre "
+               f"{last['pred']:.1f} C dans {minutes:.0f} min (plage {plage_texte(reglages)}). "
+               f"Methode : {last['methode']}.")
+        a = dispatch_alert(Alert.TYPE_PREDICTION, Alert.SEVERITY_WARNING, "Alerte preventive", msg, measure)
         if a:
             sent.append(a)
 

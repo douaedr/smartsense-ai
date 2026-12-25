@@ -1,89 +1,41 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
 
-{% block subtitle %}Escalade vers les opérateurs · accusés de réception · archives{% endblock %}
+{% block subtitle %}Incidents terminés, avec les accusés et les commentaires{% endblock %}
 
 {% block content %}
   {% csrf_token %}
-
-  <!-- Bandeau : aucun opérateur à un niveau -->
-  <div class="status-banner" id="levels-warning" data-status="warning" hidden>
-    <div class="status-icon"><svg viewBox="0 0 24 24"><path d="M12 2 1 21h22L12 2Zm0 4.5L19.5 19h-15L12 6.5ZM11 10v4h2v-4h-2Zm0 6v2h2v-2h-2Z"/></svg></div>
-    <div>
-      <div class="status-label"><strong>Chaîne d'escalade incomplète</strong></div>
-      <div class="status-detail" id="levels-warning-text"></div>
-    </div>
-  </div>
-
-  <div class="grid incidents-top">
-    <!-- Incident en cours -->
-    <article class="card" id="incident-card">
-      <div class="card-head">
-        <h2>Incident en cours</h2>
-        <span class="badge ok" id="inc-status">Aucun incident</span>
-      </div>
-      <div id="inc-none" class="muted">La température est sous le seuil. Un incident s'ouvrira automatiquement au premier dépassement.</div>
-      <div id="inc-info" hidden>
-        <div class="inc-grid">
-          <div><span class="kpi-label">Incident</span><strong id="inc-id">--</strong></div>
-          <div><span class="kpi-label">Début</span><strong id="inc-start">--</strong></div>
-          <div><span class="kpi-label">Durée</span><strong id="inc-duration">--</strong></div>
-          <div><span class="kpi-label">Compteur d'alertes</span><strong id="inc-count" class="warn-text">--</strong></div>
-          <div><span class="kpi-label">Température actuelle / max</span><strong id="inc-temp">--</strong></div>
-          <div><span class="kpi-label">Accusé par</span><strong id="inc-ack">—</strong></div>
-        </div>
-        <div class="escalation" id="escalation">
-          <div class="esc-step" data-level="1"><span>1</span><div>Niveau 1<small id="esc-l1"></small></div></div>
-          <div class="esc-line"></div>
-          <div class="esc-step" data-level="2"><span>2</span><div>Niveau 2<small id="esc-l2"></small></div></div>
-          <div class="esc-line"></div>
-          <div class="esc-step" data-level="3"><span>3</span><div>Niveau 3<small id="esc-l3"></small></div></div>
-        </div>
-      </div>
-    </article>
-
-    <!-- Test manuel de l'API -->
-    <article class="card">
-      <div class="card-head"><h2>Tester l'API /post/</h2></div>
-      <p class="muted small">Envoie une mesure manuellement, comme le ferait l'ESP8266.</p>
-      <form id="test-form" class="test-form">
-        <div class="field"><label for="t-temp">Température (°C)</label><input type="number" step="0.1" id="t-temp" value="30" required></div>
-        <div class="field"><label for="t-hum">Humidité (%)</label><input type="number" step="0.1" id="t-hum" value="50" required></div>
-        <button class="btn" type="submit">Envoyer vers /post/</button>
-      </form>
-      <div class="small muted" id="test-result" style="margin-top:10px"></div>
-    </article>
-  </div>
-
-  <!-- Opérateurs de l'incident -->
-  <article class="card" id="ops-card" hidden>
-    <div class="card-head">
-      <h2>Opérateurs</h2>
-      <span class="muted small">Vous pouvez remplir uniquement votre bloc</span>
-    </div>
-    <div class="ops-grid" id="ops"></div>
-  </article>
 
   <!-- Archives -->
   <article class="card">
     <div class="card-head"><h2>Archives des incidents</h2><span class="muted small" id="arch-count"></span></div>
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th>#</th><th>Début</th><th>Fin</th><th>Durée</th><th>Alertes</th><th>Temp. max</th><th>Niveau atteint</th><th>Accusés et commentaires</th></tr></thead>
-        <tbody id="arch-body"><tr><td colspan="8" class="muted">Chargement…</td></tr></tbody>
+        <thead><tr><th>#</th><th>Début</th><th>Fin</th><th>Durée</th><th>Mesures hors seuil</th><th>Temp. min / max</th><th>Niveau atteint</th><th>Accusés et commentaires</th><th></th></tr></thead>
+        <tbody id="arch-body"><tr><td colspan="9" class="muted">Chargement…</td></tr></tbody>
       </table>
     </div>
+  </article>
+
+  <!-- Test manuel de l'API -->
+  <article class="card">
+    <div class="card-head"><h2>Tester sans la carte</h2></div>
+    <p class="muted small">Envoie une mesure à la main par HTTP (/post/). La carte, elle, passe par MQTT.</p>
+    <form id="test-form" class="test-form">
+      <div class="field"><label for="t-temp">Température (°C)</label><input type="number" step="0.1" id="t-temp" value="30" required></div>
+      <div class="field"><label for="t-hum">Humidité (%)</label><input type="number" step="0.1" id="t-hum" value="50" required></div>
+      <button class="btn" type="submit">Envoyer vers /post/</button>
+    </form>
+    <div class="small muted" id="test-result" style="margin-top:10px"></div>
   </article>
 {% endblock %}
 
 {% block scripts %}
   <script>
     window.SMARTSENSE_INC = {
-      currentUrl: "{% url 'api-incidents-current' %}",
       archiveUrl: "{% url 'api-incidents-archive' %}",
-      ackUrl: "/api/incidents/ID/ack/",
       postUrl: "/post/"
     };
   </script>
-  <script src="{% static 'dashboard/js/incidents.js' %}"></script>
+  <script src="{% static 'dashboard/js/incidents.js' %}?v=3"></script>
 {% endblock %}

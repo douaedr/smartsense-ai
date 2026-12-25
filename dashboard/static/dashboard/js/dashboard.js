@@ -9,6 +9,8 @@
   var STATS_URL = (CFG.statsUrl || "/api/stats/") + "?limit=60";
   var REFRESH_MS = 10000;
   var THRESHOLD = Number(CFG.threshold || 25);
+  var THRESHOLD_MIN = null;
+  var lastDt = null, clockOffset = 0;   // pour faire avancer « il y a ... min » entre deux actualisations
 
   var COLORS = {
     temp: "#2dd4bf",
@@ -50,15 +52,19 @@
   }
 
   function ago(seconds) {
-    if (seconds === null || seconds === undefined) return "—";
-    if (seconds < 60) return "il y a " + seconds + " s";
-    if (seconds < 3600) return "il y a " + Math.floor(seconds / 60) + " min";
-    if (seconds < 86400) return "il y a " + Math.floor(seconds / 3600) + " h";
-    return "il y a " + Math.floor(seconds / 86400) + " j";
+    var m = Math.floor(seconds / 60);
+    if (m < 1) return "il y a moins d'une min";
+    if (m < 60) return "il y a " + m + " min";
+    if (m < 1440) return "il y a " + Math.floor(m / 60) + " h " + (m % 60) + " min";
+    return "il y a " + Math.floor(m / 1440) + " j";
+  }
+
+  function refreshAge() {
+    $("last-age").textContent = lastDt === null ? "—" : ago(Math.max(0, (Date.now() + clockOffset - lastDt) / 1000));
   }
 
   function rowState(temp, hum) {
-    if (temp > THRESHOLD) return '<span class="badge err">Critique</span>';
+    if (temp > THRESHOLD || (THRESHOLD_MIN !== null && temp < THRESHOLD_MIN)) return '<span class="badge err">Critique</span>';
     if (temp > THRESHOLD - 2 || hum > 70) return '<span class="badge warn">Vigilance</span>';
     return '<span class="badge ok">Normal</span>';
   }
@@ -119,7 +125,11 @@
             tension: 0.35, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4
           },
           {
-            label: "Seuil", data: [], borderColor: COLORS.warn, borderDash: [6, 4],
+            label: "Seuil haut", data: [], borderColor: COLORS.warn, borderDash: [6, 4],
+            borderWidth: 1.5, pointRadius: 0, fill: false
+          },
+          {
+            label: "Seuil bas", data: [], borderColor: COLORS.hum, borderDash: [6, 4],
             borderWidth: 1.5, pointRadius: 0, fill: false
           }
         ]
@@ -148,6 +158,7 @@
     charts.temp.data.labels = labels;
     charts.temp.data.datasets[0].data = series.map(function (m) { return m.temp; });
     charts.temp.data.datasets[1].data = series.map(function () { return THRESHOLD; });
+    charts.temp.data.datasets[2].data = THRESHOLD_MIN === null ? [] : series.map(function () { return THRESHOLD_MIN; });
     charts.temp.update();
 
     charts.hum.data.labels = labels;
@@ -158,6 +169,8 @@
   /* ---------- Mise à jour de la page ---------- */
   function render(d) {
     THRESHOLD = Number(d.threshold);
+    THRESHOLD_MIN = d.threshold_min;
+    $("range").textContent = (THRESHOLD_MIN === null ? "" : THRESHOLD_MIN + " à ") + THRESHOLD + " °C" + (THRESHOLD_MIN === null ? " maximum" : "");
     var s = d.stats || {};
     var status = d.status || { code: "no_data", label: "—", detail: "" };
     var st = STATUS_TEXT[status.code] || STATUS_TEXT.no_data;
@@ -166,9 +179,10 @@
     $("status-banner").setAttribute("data-status", status.code);
     $("status-label").textContent = status.label;
     $("status-detail").textContent = status.detail;
-    $("last-seen").textContent = d.latest
-      ? new Date(d.latest.dt).toLocaleString("fr-FR") + " · " + ago(d.latest.age_seconds)
-      : "—";
+    clockOffset = new Date(d.server_time).getTime() - Date.now();
+    lastDt = d.latest ? new Date(d.latest.dt).getTime() : null;
+    $("last-seen").textContent = d.latest ? new Date(d.latest.dt).toLocaleString("fr-FR") : "";
+    refreshAge();
 
     // Indicateurs de connexion
     var pill = $("live-pill");
@@ -233,7 +247,19 @@
       .catch(function (e) { console.error(e); showError(); });
   }
 
+  // Boutons 📈 : la courbe s'affiche ou se cache
+  document.querySelectorAll(".chart-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var kind = btn.getAttribute("data-chart"), card = $("card-" + kind);
+      card.hidden = !card.hidden;
+      btn.setAttribute("aria-expanded", String(!card.hidden));
+      $("charts").hidden = $("card-temp").hidden && $("card-hum").hidden;
+      if (!card.hidden && charts[kind]) { charts[kind].resize(); charts[kind].update(); }
+    });
+  });
+
   initCharts();
   load();
+  setInterval(refreshAge, 5000);
   setInterval(load, REFRESH_MS);
 })();

@@ -1,22 +1,28 @@
 import csv
 
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseForbidden
-from django.shortcuts import render
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.templatetags.static import static
 from django.utils import timezone
+
+from reglages.services import filtre_hors_seuils, get_reglages, intervalle_texte, plage_texte
 
 from . import api
 
 
 def _ctx(request, page, title, **extra):
-    """Contexte commun : page active, titre, seuil, opérateur connecté et ses droits."""
-    from incidents.services import get_operator, is_manager
+    """Contexte commun : page active, titre, réglages, opérateur connecté."""
+    from incidents.services import get_operator
+    reglages = get_reglages()
     ctx = {
         "page": page,
         "title": title,
-        "threshold": getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0),
+        "threshold": reglages.temp_max,
+        "threshold_min": reglages.temp_min,
+        "plage": plage_texte(reglages),
+        "intervalle": intervalle_texte(reglages),
         "me": get_operator(request.user),
-        "is_manager": is_manager(request.user),
     }
     ctx.update(extra)
     return ctx
@@ -37,14 +43,7 @@ def alerts(request):
 
 
 def incidents(request):
-    return render(request, "dashboard/incidents.html", _ctx(request, "incidents", "Incidents & Opérateurs"))
-
-
-def operators(request):
-    from incidents.services import is_manager
-    if not is_manager(request.user):
-        return HttpResponseForbidden("Page réservée au responsable.")
-    return render(request, "dashboard/operators.html", _ctx(request, "operators", "Opérateurs & comptes"))
+    return render(request, "dashboard/incidents.html", _ctx(request, "incidents", "Archives des incidents"))
 
 
 def assistant(request):
@@ -84,7 +83,7 @@ def history_export_csv(request):
 def history_print(request):
     """GET /history/print/?from=&to=  -> rapport imprimable (Enregistrer en PDF)."""
     qs, d_from, d_to = api.filtered_measures(request)
-    threshold = float(getattr(settings, "ALERT_TEMP_THRESHOLD", 25.0))
+    reglages = get_reglages()
     limit = 2000
     rows = list(qs.order_by("-dt", "-id").values("id", "dt", "temp", "hum")[:limit])
     return render(request, "dashboard/history_print.html", {
@@ -93,9 +92,94 @@ def history_print(request):
         "d_to": d_to,
         "generated": timezone.now(),
         "summary": api._range_summary(qs),
-        "above": qs.filter(temp__gt=threshold).count(),
-        "threshold": threshold,
+        "above": qs.filter(filtre_hors_seuils(reglages)).count(),
+        "threshold": reglages.temp_max,
+        "threshold_min": reglages.temp_min,
+        "plage": plage_texte(reglages),
         "rows": rows,
         "truncated": qs.count() > limit,
         "limit": limit,
     })
+
+
+# ------------------------------------------------------------------ journal et rapports
+
+def _incidents_for_report(qs):
+    return qs.prefetch_related("acks__operator", "journal")
+
+
+def journal(request):
+    from incidents.models import JournalEntry
+    return render(request, "dashboard/journal.html",
+                  _ctx(request, "journal", "Journal", kinds=JournalEntry.KIND_CHOICES))
+
+
+def journal_export_csv(request):
+    """GET /journal/export/csv/?kind=&from=&to=  -> journal complet pour Excel."""
+    qs, _, _ = api.filtered_journal(request)
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="smartsense_journal.csv"'
+    response.write("\ufeff")
+
+    def texte(v):  # un message qui commence par = + - @ ne doit pas devenir une formule Excel
+        return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+    writer = csv.writer(response, delimiter=";")
+    writer.writerow(["date_heure", "evenement", "incident", "auteur", "texte"])
+    for e in qs.order_by("id").iterator():
+        writer.writerow([timezone.localtime(e.created_at).strftime("%Y-%m-%d %H:%M:%S"), e.get_kind_display(),
+                         e.incident_id or "", texte(e.author), texte(e.text)])
+    return response
+
+
+def incident_detail(request, incident_id):
+    from incidents.models import Incident
+    incident = get_object_or_404(_incidents_for_report(Incident.objects.all()), id=incident_id)
+    return render(request, "dashboard/incident_detail.html",
+                  _ctx(request, "incidents", f"Incident #{incident.id}", incident=incident))
+
+
+def _report(request, incidents, **extra):
+    incidents = list(incidents)
+    return render(request, "dashboard/report.html", {
+        "incidents": incidents,
+        "generated": timezone.now(),
+        "author": request.user.operator.name if hasattr(request.user, "operator") else request.user.username,
+        "acked": sum(1 for i in incidents if i.acknowledged_at),
+        **extra,
+    })
+
+
+def incident_report(request, incident_id):
+    """Rapport imprimable d'un incident (Enregistrer en PDF)."""
+    from incidents.models import Incident
+    get_object_or_404(Incident, id=incident_id)
+    return _report(request, _incidents_for_report(Incident.objects.filter(id=incident_id)), single=True)
+
+
+def period_report(request):
+    """Rapport imprimable de tous les incidents d'une période."""
+    from incidents.models import Incident
+    qs, d_from, d_to = api._between(Incident.objects.all(), "started_at", request)
+    total = qs.count()
+    limit = 100
+    return _report(request, _incidents_for_report(qs.order_by("-started_at")[:limit]),
+                   d_from=d_from, d_to=d_to, total=total, truncated=total > limit, limit=limit)
+
+
+# ------------------------------------------------------------------ notifications du navigateur
+
+def service_worker(request):
+    response = render(request, "dashboard/sw.js", content_type="application/javascript")
+    response["Cache-Control"] = "no-cache"
+    return response
+
+
+def manifest(request):
+    """Permet d'ajouter l'application à l'écran d'accueil (obligatoire sur iPhone pour les notifications)."""
+    return JsonResponse({
+        "name": "SmartSense AI", "short_name": "SmartSense", "start_url": "/", "display": "standalone",
+        "background_color": "#041c24", "theme_color": "#041c24",
+        "icons": [{"src": static(f"dashboard/img/icon-{n}.png"), "sizes": f"{n}x{n}", "type": "image/png"}
+                  for n in (192, 512)],
+    }, content_type="application/manifest+json")

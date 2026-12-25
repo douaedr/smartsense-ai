@@ -4,7 +4,7 @@
 
   var CFG = window.SMARTSENSE_HISTORY || {};
   var state = { from: "", to: "", page: 1, period: "day" };
-  var threshold = 25;
+  var threshold = 25, thresholdMin = null;
   var chart = null;
 
   function $(id) { return document.getElementById(id); }
@@ -41,7 +41,7 @@
   }
 
   function badge(temp, hum) {
-    if (temp > threshold) return '<span class="badge err">Critique</span>';
+    if (temp > threshold || (thresholdMin !== null && temp < thresholdMin)) return '<span class="badge err">Critique</span>';
     if (temp > threshold - 2 || hum > 70) return '<span class="badge warn">Vigilance</span>';
     return '<span class="badge ok">Normal</span>';
   }
@@ -53,6 +53,7 @@
       .then(function (d) {
         setLive(true);
         threshold = d.threshold;
+        thresholdMin = d.threshold_min;
         var s = d.summary;
         $("h-count").textContent = s.count;
         $("h-temp").textContent = fmt(s.temp_min) + " / " + fmt(s.temp_avg) + " / " + fmt(s.temp_max) + " °C";

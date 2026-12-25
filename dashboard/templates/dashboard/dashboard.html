@@ -1,9 +1,10 @@
 {% extends "dashboard/base.html" %}
-{% load static %}
+{% load static l10n %}
 
-{% block subtitle %}Surveillance en temps réel · actualisation toutes les 10 s{% endblock %}
+{% block subtitle %}Une mesure toutes les {{ intervalle }} · plage autorisée : {{ plage }}{% endblock %}
 
 {% block content %}
+  {% csrf_token %}
   <!-- Bandeau d'état de l'environnement -->
   <div class="status-banner" id="status-banner" data-status="no_data">
     <div class="status-icon">
@@ -15,7 +16,8 @@
     </div>
     <div class="status-meta">
       <div>Dernière mesure</div>
-      <strong id="last-seen">—</strong>
+      <strong id="last-age">—</strong>
+      <span id="last-seen"></span>
     </div>
   </div>
 
@@ -24,17 +26,17 @@
     <article class="card stat accent-temp">
       <div class="stat-head">
         <span class="stat-title">Température actuelle</span>
-        <span class="stat-icon"><svg viewBox="0 0 24 24"><path d="M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0Zm-3 7a3 3 0 0 1-1.5-5.6l.5-.3V5a1 1 0 0 1 2 0v9.1l.5.3A3 3 0 0 1 12 20Z"/></svg></span>
+        <button class="chart-btn" type="button" data-chart="temp" aria-expanded="false" aria-controls="card-temp" title="Afficher la courbe de la température">📈 <span>Courbe</span></button>
       </div>
       <div class="stat-value"><span id="temp">--</span><small>°C</small></div>
       <div class="gauge"><div class="gauge-fill" id="temp-gauge"></div><div class="gauge-mark" id="temp-mark"></div></div>
-      <div class="stat-foot">Seuil d'alerte : <strong>{{ threshold }} °C</strong></div>
+      <div class="stat-foot">Plage autorisée : <strong id="range">{{ plage }}</strong></div>
     </article>
 
     <article class="card stat accent-hum">
       <div class="stat-head">
         <span class="stat-title">Humidité actuelle</span>
-        <span class="stat-icon"><svg viewBox="0 0 24 24"><path d="M12 2.7 6.3 8.4a8 8 0 1 0 11.4 0L12 2.7Zm0 2.8 4.3 4.3a6 6 0 1 1-8.6 0L12 5.5Z"/></svg></span>
+        <button class="chart-btn" type="button" data-chart="hum" aria-expanded="false" aria-controls="card-hum" title="Afficher la courbe de l'humidité">📈 <span>Courbe</span></button>
       </div>
       <div class="stat-value"><span id="hum">--</span><small>%</small></div>
       <div class="gauge"><div class="gauge-fill hum" id="hum-gauge"></div></div>
@@ -64,30 +66,94 @@
     </article>
   </div>
 
-  <!-- Indicateurs secondaires -->
-  <div class="grid cards-kpi">
-    <div class="kpi"><span class="kpi-label">Mesures enregistrées</span><span class="kpi-value" id="total">--</span></div>
-    <div class="kpi"><span class="kpi-label">Mesures sur la période</span><span class="kpi-value" id="count">--</span></div>
-    <div class="kpi"><span class="kpi-label">Dépassements du seuil</span><span class="kpi-value warn" id="above">--</span></div>
-    <div class="kpi"><span class="kpi-label">Statut du capteur</span><span class="kpi-value" id="sensor-state">--</span></div>
-  </div>
-
   <!-- Graphiques -->
-  <div class="grid charts">
-    <article class="card chart-card">
+  <div class="grid charts" id="charts" hidden>
+    <article class="card chart-card" id="card-temp" hidden>
       <div class="card-head">
         <h2>Température</h2>
-        <span class="legend"><i class="lg temp"></i>Mesure <i class="lg thr"></i>Seuil</span>
+        <span class="legend"><i class="lg temp"></i>Mesure <i class="lg thr"></i>Seuils</span>
       </div>
       <div class="chart-box"><canvas id="chart-temp"></canvas></div>
     </article>
-    <article class="card chart-card">
+    <article class="card chart-card" id="card-hum" hidden>
       <div class="card-head">
         <h2>Humidité</h2>
         <span class="legend"><i class="lg hum"></i>Mesure</span>
       </div>
       <div class="chart-box"><canvas id="chart-hum"></canvas></div>
     </article>
+  </div>
+
+  <!-- Bandeau : aucun opérateur à un niveau -->
+  <div class="status-banner" id="levels-warning" data-status="warning" hidden>
+    <div class="status-icon"><svg viewBox="0 0 24 24"><path d="M12 2 1 21h22L12 2Zm0 4.5L19.5 19h-15L12 6.5ZM11 10v4h2v-4h-2Zm0 6v2h2v-2h-2Z"/></svg></div>
+    <div>
+      <div class="status-label"><strong>Chaîne d'escalade incomplète</strong></div>
+      <div class="status-detail" id="levels-warning-text"></div>
+    </div>
+  </div>
+
+  <!-- Incident en cours -->
+  <article class="card" id="incident-card">
+    <div class="card-head">
+      <h2>Incident en cours</h2>
+      <span class="badge ok" id="inc-status">Aucun incident</span>
+    </div>
+    <div id="inc-none" class="muted">Température normale. Un incident s'ouvre tout seul à la première mesure hors seuil et se ferme tout seul au retour à la normale.</div>
+    <div id="inc-info" hidden>
+      <div class="inc-grid">
+        <div><span class="kpi-label">Incident</span><strong id="inc-id">--</strong></div>
+        <div><span class="kpi-label">Début</span><strong id="inc-start">--</strong></div>
+        <div><span class="kpi-label">Durée</span><strong id="inc-duration">--</strong></div>
+        <div><span class="kpi-label">Mesures hors seuil</span><strong id="inc-count" class="warn-text">--</strong></div>
+        <div><span class="kpi-label">Température actuelle · min / max</span><strong id="inc-temp">--</strong></div>
+        <div><span class="kpi-label">Premier accusé</span><strong id="inc-ack">—</strong></div>
+      </div>
+      <div class="escalation" id="escalation">
+        <div class="esc-step" data-level="1"><span>1</span><div>Niveau 1<small id="esc-l1"></small></div></div>
+        <div class="esc-line"></div>
+        <div class="esc-step" data-level="2"><span>2</span><div>Niveau 2<small id="esc-l2"></small></div></div>
+        <div class="esc-line"></div>
+        <div class="esc-step" data-level="3"><span>3</span><div>Niveau 3<small id="esc-l3"></small></div></div>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" id="ops-card" hidden>
+    <div class="card-head">
+      <h2>Accusés de réception des opérateurs</h2>
+      <span class="muted small">Un accusé et un commentaire par opérateur</span>
+    </div>
+    <div class="ops-grid" id="ops"></div>
+  </article>
+
+  <!-- Messages et journal -->
+  <div class="grid charts">
+    <article class="card">
+      <div class="card-head"><h2>Messages entre opérateurs</h2></div>
+      <div class="msgs" id="msgs" aria-live="polite"><p class="muted">Chargement…</p></div>
+      {% if me %}
+      <form class="msg-form" id="msg-form">
+        <input id="msg-text" maxlength="500" placeholder="Écrire aux autres opérateurs…" aria-label="Message" autocomplete="off" required>
+        <button class="btn" type="submit">Envoyer</button>
+      </form>
+      <div class="small err-text" id="msg-error" role="alert"></div>
+      {% else %}
+      <p class="muted small">Compte de consultation : seuls les opérateurs peuvent écrire.</p>
+      {% endif %}
+    </article>
+    <article class="card">
+      <div class="card-head"><h2>Journal</h2><a class="link small" href="{% url 'journal' %}">Tout voir et exporter</a></div>
+      <ul class="timeline" id="mini-journal"><li class="muted">Chargement…</li></ul>
+    </article>
+  </div>
+
+  <!-- Indicateurs secondaires -->
+  <div class="grid cards-kpi">
+    <div class="kpi"><span class="kpi-label">Mesures enregistrées</span><span class="kpi-value" id="total">--</span></div>
+    <div class="kpi"><span class="kpi-label">Mesures sur la période</span><span class="kpi-value" id="count">--</span></div>
+    <div class="kpi"><span class="kpi-label">Mesures hors seuil</span><span class="kpi-value warn" id="above">--</span></div>
+    <div class="kpi"><span class="kpi-label">Statut du capteur</span><span class="kpi-value" id="sensor-state">--</span></div>
   </div>
 
   <!-- Dernières mesures -->
@@ -104,6 +170,10 @@
 
 {% block scripts %}
   <script src="{% static 'dashboard/vendor/chart.umd.min.js' %}"></script>
-  <script>window.SMARTSENSE = { statsUrl: "{% url 'api-stats' %}", threshold: {{ threshold }} };</script>
-  <script src="{% static 'dashboard/js/dashboard.js' %}"></script>
+  <script>window.SMARTSENSE = { statsUrl: "{% url 'api-stats' %}", threshold: {{ threshold|unlocalize }} };
+    window.SMARTSENSE_INC = { currentUrl: "{% url 'api-incidents-current' %}", ackUrl: "/api/incidents/ID/ack/" };
+    window.SMARTSENSE_MSG = { messagesUrl: "{% url 'api-messages' %}", journalUrl: "{% url 'api-journal' %}", me: "{{ me.name|escapejs }}" };</script>
+  <script src="{% static 'dashboard/js/dashboard.js' %}?v=3"></script>
+  <script src="{% static 'dashboard/js/incident_panel.js' %}?v=3"></script>
+  <script src="{% static 'dashboard/js/messages.js' %}?v=3"></script>
 {% endblock %}

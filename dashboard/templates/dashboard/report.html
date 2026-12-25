@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartSense AI · {% if single %}Rapport de l'incident {{ incidents.0.id }}{% else %}Rapport des incidents{% endif %}</title>
+  <style>
+    body { font-family: "Segoe UI", system-ui, sans-serif; color: #111827; margin: 32px auto; padding: 0 20px; max-width: 900px; font-size: 13px; line-height: 1.45; }
+    header { display: flex; justify-content: space-between; gap: 20px; align-items: flex-end; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 22px; } h2 { font-size: 17px; margin: 0 0 10px; } h3 { font-size: 13px; margin: 16px 0 6px; }
+    .sub, .meta { color: #4b5563; } .meta { text-align: right; }
+    .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 20px; margin: 0; }
+    .facts dt { color: #4b5563; font-size: 12px; } .facts dd { margin: 0; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; background: #f3f4f6; padding: 6px 8px; font-size: 12px; }
+    td { padding: 5px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; overflow-wrap: anywhere; }
+    td.t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    section { margin-bottom: 34px; } section + section { border-top: 1px solid #d1d5db; padding-top: 20px; }
+    tr, .facts { break-inside: avoid; } h2, h3 { break-after: avoid; }
+    .noprint button { padding: 9px 16px; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font: inherit; cursor: pointer; }
+    .noprint { margin-bottom: 18px; }
+    @media print { .noprint { display: none; } body { margin: 0; max-width: none; } }
+  </style>
+</head>
+<body>
+  <div class="noprint"><button onclick="window.print()">Imprimer ou enregistrer en PDF</button></div>
+  <header>
+    <div>
+      <h1>{% if single %}Rapport de l'incident #{{ incidents.0.id }}{% else %}Rapport des incidents{% endif %}</h1>
+      <div class="sub">SmartSense AI · capteur DHT11 sur ESP8266{% if not single %} ·
+        {% if d_from %}du {{ d_from|date:"d/m/Y" }}{% else %}depuis le début{% endif %} {% if d_to %}au {{ d_to|date:"d/m/Y" }}{% else %}à aujourd'hui{% endif %}{% endif %}</div>
+    </div>
+    <div class="meta">Généré le {{ generated|date:"d/m/Y à H:i" }}<br>par {{ author }}</div>
+  </header>
+
+  {% if not single %}<p><strong>{{ total }}</strong> incident(s) sur la période, dont <strong>{{ acked }}</strong> avec au moins un accusé de réception{% if truncated %} parmi les {{ limit }} plus récents, seuls détaillés ici{% endif %}.</p>{% endif %}
+
+  {% for i in incidents %}
+  <section>
+    {% if not single %}<h2>Incident #{{ i.id }}</h2>{% endif %}
+    <dl class="facts">
+      <div><dt>Début</dt><dd>{{ i.started_at|date:"d/m/Y H:i:s" }}</dd></div>
+      <div><dt>Fin (clôture automatique)</dt><dd>{{ i.ended_at|date:"d/m/Y H:i:s"|default:"en cours" }}</dd></div>
+      <div><dt>Durée</dt><dd>{{ i.duree }}</dd></div>
+      <div><dt>Température min / max</dt><dd>{{ i.temp_min|floatformat:1|default:"--" }} / {{ i.temp_max|floatformat:1|default:"--" }} °C</dd></div>
+      <div><dt>Plage autorisée à l'ouverture</dt><dd>{% if i.seuil_haut is not None %}{% if i.seuil_bas is not None %}{{ i.seuil_bas|floatformat }} à {% endif %}{{ i.seuil_haut|floatformat }} °C{% else %}non enregistrée{% endif %}</dd></div>
+      <div><dt>Mesures hors seuil · niveau atteint</dt><dd>{{ i.alert_count }} · niveau {{ i.level }}</dd></div>
+    </dl>
+    <h3>Accusés de réception</h3>
+    <table>
+      <thead><tr><th>Opérateur</th><th>Prévenu à</th><th>Accusé à</th><th>Commentaire</th></tr></thead>
+      <tbody>{% for a in i.acks.all %}<tr><td>{{ a.operator.name }} (niveau {{ a.operator.level }})</td><td class="t">{{ a.notified_at|date:"H:i:s"|default:"—" }}</td><td class="t">{{ a.acknowledged_at|date:"H:i:s"|default:"non accusé" }}</td><td>{{ a.comment|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4">Aucun opérateur.</td></tr>{% endfor %}</tbody>
+    </table>
+    <h3>Déroulement</h3>
+    <table>
+      <thead><tr><th>Heure</th><th>Événement</th><th>Auteur</th><th>Détail</th></tr></thead>
+      <tbody>{% for e in i.journal.all %}<tr><td class="t">{{ e.created_at|date:"H:i:s" }}</td><td>{{ e.get_kind_display }}</td><td>{{ e.author }}</td><td>{{ e.text }}</td></tr>{% empty %}<tr><td colspan="4">Pas de journal : incident antérieur à cette fonction.</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+  {% empty %}<p>Aucun incident sur cette période.</p>{% endfor %}
+</body>
+</html>

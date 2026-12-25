@@ -25,6 +25,15 @@
     </div>
   </div>
 
+  <!-- Rythme de mesure trop lent pour les modèles -->
+  <div class="status-banner" id="cadence-warning" data-status="normal" hidden>
+    <div class="status-icon"><svg viewBox="0 0 24 24"><path d="M3 3v18h18v-2H5V3H3Zm16.3 4.3L14 12.6l-3-3-5.7 5.7 1.4 1.4 4.3-4.3 3 3 6.7-6.7-1.4-1.4Z"/></svg></div>
+    <div>
+      <div class="status-label"><strong>Prévision par la tendance des 3 dernières mesures</strong></div>
+      <div class="status-detail">Les modèles IA ont été entraînés avec une mesure par minute. À une mesure toutes les {{ intervalle }}, ils ne sont pas utilisés.</div>
+    </div>
+  </div>
+
   <!-- Indicateurs IA -->
   <div class="grid cards-main">
     <article class="card stat">

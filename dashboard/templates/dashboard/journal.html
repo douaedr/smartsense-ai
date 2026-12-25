@@ -1,0 +1,35 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block subtitle %}Tout ce qui s'est passé, dans l'ordre · rapports à imprimer ou enregistrer en PDF{% endblock %}
+
+{% block content %}
+  <article class="card filters">
+    <form class="filters-row" id="j-form">
+      <div class="field"><label for="j-from">Du</label><input type="date" id="j-from" name="from"></div>
+      <div class="field"><label for="j-to">Au</label><input type="date" id="j-to" name="to"></div>
+      <div class="field"><label for="j-kind">Événement</label>
+        <select id="j-kind" name="kind"><option value="">Tous</option>{% for k, label in kinds %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
+      </div>
+      <div class="actions">
+        <a class="btn ghost" id="j-csv" href="{% url 'journal-csv' %}">Exporter en CSV</a>
+        <a class="btn" id="j-report" target="_blank" href="{% url 'period-report' %}">Rapport des incidents</a>
+      </div>
+    </form>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Journal</h2><span class="muted small" id="j-count"></span></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Date et heure</th><th>Événement</th><th>Incident</th><th>Auteur</th><th>Détail</th></tr></thead>
+        <tbody id="j-body"><tr><td colspan="5" class="muted">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+  <script>window.SMARTSENSE_JOURNAL = { url: "{% url 'api-journal' %}", csv: "{% url 'journal-csv' %}", report: "{% url 'period-report' %}" };</script>
+  <script src="{% static 'dashboard/js/journal.js' %}?v=3"></script>
+{% endblock %}
