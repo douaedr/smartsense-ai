@@ -61,9 +61,13 @@ docker compose logs tunnel | Select-String "trycloudflare.com"
 
 ### Site public permanent (PythonAnywhere)
 
-Le site public garde sa propre base. La carte y envoie directement chaque mesure en HTTPS, même PC éteint : mettre la
-`DEVICE_API_KEY` du site dans `SITE_CLE` (sketch). Autre possibilité, sans modifier la carte (ne pas utiliser les deux) : dans le `.env` du PC, `MIROIR_URL` (`https://identifiant.pythonanywhere.com/post/`)
-et `MIROIR_CLE` (la `DEVICE_API_KEY` de ce site) y copient chaque mesure reçue par MQTT. Dans le `.env` du site public,
+Le site public garde sa propre base. Deux chemins, sans doublon :
+
+- PC allumé : le service `mesures` y copie chaque mesure MQTT. Dans le `.env` du PC, `MIROIR_URL`
+  (`https://identifiant.pythonanywhere.com/post/`) et `MIROIR_CLE` (la `DEVICE_API_KEY` de ce site).
+- PC injoignable : la carte y envoie la mesure elle-même. Dans le sketch, `SITE_CLE` (la même clé).
+
+Dans le `.env` du site public,
 laisser vides les réglages Gmail, Telegram et ntfy, sinon chaque alerte part deux fois.
 
 ### Partage de connexion qui bloque les DNS

@@ -6,7 +6,7 @@
      publie   sensors/esp8266-001/appel       {"temp":30.2}   (le telephone a sonne, pour le journal)
      ecoute   devices/esp8266-001/cmd/config  {"interval_s":1200,"temp_min":2,"temp_max":25}
 
-     envoie aussi chaque mesure au site public (HTTPS), meme quand le PC est eteint
+     PC injoignable : envoie la mesure directement au site public (HTTPS)
 
   2) APPEL (marche sans Internet, sans PC et sans partage iPhone)
      Si la temperature sort des seuils, le module GSM SIM900A appelle NUMERO_APPEL par le reseau 2G.
@@ -369,7 +369,7 @@ bool mesurer() {
   bool envoye = mqtt.connected() && mqtt.publish(TOPIC_MESURE, message.c_str());
   mesureNonEnvoyee = !envoye;
   messageSite = message;
-  siteAFaire = true;
+  siteAFaire = !envoye;   // PC joignable : c'est lui qui copie la mesure sur le site (MIROIR_URL)
   Serial.printf("%s  %s  -> %s\n", TOPIC_MESURE, message.c_str(), envoye ? "envoye" : "serveur injoignable");
   verifierSeuils(temp);
   if (envoye) {                         // petit flash = mesure envoyee
