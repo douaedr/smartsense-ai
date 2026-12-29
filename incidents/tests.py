@@ -219,7 +219,7 @@ class AppelTests(Base):
         self.assertEqual((e.incident, e.author), (Incident.objects.get(), "Système"))
         self.assertEqual(Dht11.objects.count(), 1)
         self.login(1)
-        self.assertContains(self.client.get(f"/incidents/{e.incident_id}/"), "Appel téléphonique demandé")
+        self.assertContains(self.client.get(f"/incidents/{e.incident_id}/"), "Appel téléphonique passé")
 
     def test_seuils_envoyes_a_la_carte(self):
         from reglages.services import config_carte
@@ -233,3 +233,44 @@ class AgeTests(Base):
         for minutes, code in ((35, "normal"), (45, "offline")):
             Dht11.objects.filter(pk=m.pk).update(dt=timezone.now() - timedelta(minutes=minutes))
             self.assertEqual(self.client.get("/api/stats/").json()["status"]["code"], code)
+
+
+class SitePublicTests(TestCase):
+    """Copie des mesures vers le site public et acces a l'API."""
+
+    def test_miroir_desactive_par_defaut(self):
+        from DHT import miroir
+        with self.settings(MIROIR_URL=""), mock.patch("DHT.miroir.requests.post") as post:
+            miroir.copier(22, 50)
+        post.assert_not_called()
+
+    def test_miroir_envoie_la_cle_et_supporte_une_panne(self):
+        import requests
+        from DHT import miroir
+        with self.settings(MIROIR_URL="https://exemple.test/post/", MIROIR_CLE="cle"):
+            with mock.patch("DHT.miroir.requests.post") as post:
+                post.return_value.status_code = 201
+                self.assertTrue(miroir.envoyer(22, 50))
+                self.assertEqual(post.call_args.kwargs["headers"], {"X-API-KEY": "cle"})
+            with mock.patch("DHT.miroir.requests.post", side_effect=requests.ConnectionError):
+                self.assertFalse(miroir.envoyer(22, 50))
+
+    def test_mesure_mqtt_copiee_et_enregistree(self):
+        from DHT.models import Dht11
+        from reglages.management.commands.mqtt_subscriber import Command
+        with mock.patch("reglages.management.commands.mqtt_subscriber.copier") as copier:
+            Command.traiter("sensors/esp8266-001/dht11", b'{"temp":22,"hum":50}')
+            Command.traiter("sensors/esp8266-001/dht11", b'{"temp":999,"hum":50}')
+        copier.assert_called_once_with(22.0, 50.0)
+        self.assertEqual(Dht11.objects.count(), 1)
+
+    def test_liste_et_envoi_fermes_au_public_et_aux_comptes_de_consultation(self):
+        from django.contrib.auth.models import User
+        self.assertEqual(self.client.get("/list/").status_code, 403)
+        User.objects.create_user("jury", password="consultation-9")
+        self.client.login(username="jury", password="consultation-9")
+        self.assertEqual(self.client.get("/list/").status_code, 200)
+        self.assertEqual(self.client.get("/").status_code, 200)
+        with self.settings(DEVICE_API_KEY="cle"):
+            r = self.client.post("/post/", {"temp": 22, "hum": 50}, content_type="application/json")
+        self.assertEqual(r.status_code, 403)

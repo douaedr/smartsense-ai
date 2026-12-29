@@ -2,7 +2,7 @@
 python manage.py mqtt_subscriber
 
   - s'abonne à  sensors/+/dht11          (la carte publie {"temp": .., "hum": ..})
-  - s'abonne à  sensors/+/appel          (la carte a demandé un appel téléphonique : journal)
+  - s'abonne à  sensors/+/appel          (la carte a appelé le téléphone : journal)
   - publie sur  devices/<carte>/cmd/config  (message conservé) l'intervalle et les seuils choisis dans /admin/
 
 La réception (thread de paho) met les messages dans une file ; le traitement (base de
@@ -17,7 +17,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
-from DHT.services import MesureInvalide, enregistrer_mesure
+from DHT.miroir import copier
+from DHT.services import MesureInvalide, enregistrer_mesure, verifier
 from incidents.services import log_appel
 from reglages.services import config_carte
 
@@ -89,6 +90,8 @@ class Command(BaseCommand):
             if topic.endswith("/appel"):
                 log_appel(float(data["temp"]))
             else:
-                enregistrer_mesure(data["temp"], data["hum"])
+                temp, hum = verifier(data["temp"], data["hum"])
+                copier(temp, hum)  # avant les alertes, dont l'envoi peut etre lent
+                enregistrer_mesure(temp, hum)
         except (ValueError, KeyError, TypeError, MesureInvalide) as e:
             print(f">>> Message ignoré sur {topic} : {e!r}", flush=True)

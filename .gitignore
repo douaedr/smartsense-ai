@@ -1,4 +1,5 @@
-# Secrets
+# Secrets et reglages propres au PC
+docker-compose.override.yml
 .env
 vapid_private.pem
 

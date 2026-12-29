@@ -1,49 +1,40 @@
 /*
-  SmartSense AI - ESP8266 + DHT11 : mesures par MQTT + appel telephonique sans Internet
+  SmartSense AI - ESP8266 + DHT11 + SIM900A : mesures par MQTT + appel telephonique sans Internet
 
   1) MESURES (Wi-Fi du partage iPhone)
      publie   sensors/esp8266-001/dht11       {"temp":21.8,"hum":49.0}
-     publie   sensors/esp8266-001/appel       {"temp":30.2}   (appel demande, pour le journal)
+     publie   sensors/esp8266-001/appel       {"temp":30.2}   (le telephone a sonne, pour le journal)
      ecoute   devices/esp8266-001/cmd/config  {"interval_s":1200,"temp_min":2,"temp_max":25}
-     L'intervalle et les seuils se changent dans /admin/ : pas besoin de televerser a nouveau.
 
-  2) APPEL (marche meme sans Internet, sans PC et sans partage iPhone)
-     La carte cree son propre Wi-Fi local "ColdChain". Un ancien Android avec une carte SIM
-     s'y connecte. Si la temperature sort des seuils, la carte ouvre http://IP_ANDROID:8080/appel
-     et l'application MacroDroid passe un appel normal par le reseau mobile.
-     Un seul appel par incident. Explications : APPEL_TELEPHONE.md
+  2) APPEL (marche sans Internet, sans PC et sans partage iPhone)
+     Si la temperature sort des seuils, le module GSM SIM900A appelle NUMERO_APPEL par le reseau 2G.
+     Un seul appel par incident. Si le telephone n'a pas sonne, nouvel essai 30 s apres.
 
-  Moniteur serie (115200 bauds) : envoyer la lettre  a  = tester l'appel.
+  Moniteur serie (115200 bauds) :  a = tester l'appel   g = diagnostic du module GSM
 
-  Cablage : DHT11 DATA -> D1, VCC -> 3V3, GND -> GND
+  Cablage DHT11   : DATA -> D1, VCC -> 3V3, GND -> GND
+  Cablage SIM900A : 3VT -> D6, 3VR -> D5, GND -> GND
+                    VCC5 et GND du connecteur blanc -> alimentation 5 V 2 A separee (jamais le 3V3)
   Bibliotheques : "DHT sensor library" + "Adafruit Unified Sensor" + "PubSubClient" (Nick O'Leary)
   Carte : NodeMCU 1.0 (ESP-12E Module)
 
-  A MODIFIER : WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, MQTT_PASSWORD, APPEL_WIFI_PASSWORD.
+  A MODIFIER : WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, MQTT_PASSWORD, NUMERO_APPEL.
 */
 
 #include <ESP8266WiFi.h>
-#include <ESP8266HTTPClient.h>
 #include <EEPROM.h>
+#include <SoftwareSerial.h>
 #include <PubSubClient.h>
 #include <DHT.h>
-extern "C" {
-#include <user_interface.h>
-}
-
 // ---------------- A MODIFIER ----------------
 const char* WIFI_SSID     = "Iphone D.D";
 const char* WIFI_PASSWORD = "mdp";
 const char* MQTT_HOST     = "172.20.10.6";   // IP du PC (commande ipconfig)
 const char* MQTT_PASSWORD = "mdp";           // meme valeur que MQTT_PASSWORD dans .env
 
-// Wi-Fi local cree par la carte pour l'ancien Android (8 caracteres minimum)
-const char* APPEL_WIFI_SSID     = "ColdChain";
-const char* APPEL_WIFI_PASSWORD = "frigo12345";
+// Telephone a appeler, au format international. La carte SIM du module doit etre differente.
+const char* NUMERO_APPEL  = "+212XXXXXXXXX";
 // --------------------------------------------
-
-const int   APPEL_PORT   = 8080;      // port de MacroDroid
-const char* APPEL_CHEMIN = "/appel";  // identifiant du declencheur MacroDroid
 
 const int   MQTT_PORT    = 1883;
 const char* MQTT_USER    = "esp8266";
@@ -58,6 +49,8 @@ DHT dht(DHTPIN, DHTTYPE);
 
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
+
+SoftwareSerial gsm(D6, D5);   // RX = D6 (vers 3VT), TX = D5 (vers 3VR)
 
 // Reglages gardes en memoire : encore valables apres une coupure de courant sans Internet.
 struct Reglages {
@@ -78,6 +71,11 @@ bool mesureAFaire  = true;
 bool mesureNonEnvoyee = false;
 bool wifiAffiche   = false;
 bool wifiEnEssai   = false;
+
+bool  appelEnCours  = false;   // le module est en train d'appeler
+bool  appelDeTest   = false;   // lance avec la lettre a
+bool  aSonne        = false;
+unsigned long debutAppel = 0, dernierSuivi = 0, decrocheA = 0;
 
 bool  appelAFaire   = false;   // temperature hors seuils, appel pas encore passe
 bool  incidentAppele = false;  // deja appele pour cet incident
@@ -119,28 +117,128 @@ void onConfig(char* topic, byte* payload, unsigned int length) {
                 (unsigned long)reglages.intervalleS, reglages.tempMin, reglages.tempMax);
 }
 
-// ------------------------------------------------------------------ appel telephonique
-// Demande l'appel a chaque appareil connecte au Wi-Fi "ColdChain". true si MacroDroid a repondu.
-bool demanderAppel() {
-  bool ok = false, trouve = false;
-  struct station_info* liste = wifi_softap_get_station_info();
-  for (struct station_info* s = liste; s && !ok; s = STAILQ_NEXT(s, next)) {
-    IPAddress ip(s->ip.addr);
-    if (ip[0] == 0) continue;
-    trouve = true;
-    WiFiClient client;
-    HTTPClient http;
-    http.setTimeout(5000);
-    String url = "http://" + ip.toString() + ":" + String(APPEL_PORT) + APPEL_CHEMIN;
-    int code = http.begin(client, url) ? http.GET() : -100;
-    http.end();
-    Serial.printf("APPEL : %s -> code %d\n", url.c_str(), code);
-    if (code == 404) Serial.println("404 : l'identifiant du declencheur MacroDroid doit etre \"appel\".");
-    ok = code >= 200 && code < 300;
+// ------------------------------------------------------------------ module GSM
+// Envoie une commande et attend OK ou une erreur. Renvoie tout le texte recu.
+String gsmCommande(const char* commande, unsigned long attente = 2000) {
+  while (gsm.available()) gsm.read();
+  gsm.print(commande);
+  gsm.print("\r");
+  String r;
+  unsigned long debut = millis();
+  while (millis() - debut < attente) {
+    while (gsm.available() && r.length() < 400) r += (char)gsm.read();
+    if (r.indexOf("OK\r") >= 0 || r.indexOf("ERROR") >= 0 || r.indexOf("NO CARRIER") >= 0 ||
+        r.indexOf("NO DIAL") >= 0 || r.indexOf("BUSY") >= 0) break;
+    delay(5);
   }
-  wifi_softap_free_station_info();
-  if (!trouve) Serial.printf("APPEL impossible : aucun Android connecte au Wi-Fi %s.\n", APPEL_WIFI_SSID);
-  return ok;
+  return r;
+}
+
+// Le module repond-il ? Cherche aussi sa vitesse (9600 en general).
+bool gsmRepond() {
+  static const long VITESSES[] = {9600, 115200, 19200};
+  for (int i = 0; i < 2; i++)
+    if (gsmCommande("AT", 400).indexOf("OK") >= 0) { gsmCommande("ATE0", 500); return true; }
+  for (long v : VITESSES) {
+    gsm.begin(v);
+    for (int i = 0; i < 3; i++) {
+      if (gsmCommande("AT", 400).indexOf("OK") < 0) continue;
+      if (v != 9600) { gsmCommande("AT+IPR=9600", 500); gsm.begin(9600); delay(100); }
+      gsmCommande("ATE0", 500);
+      return true;
+    }
+  }
+  gsm.begin(9600);
+  return false;
+}
+
+bool gsmSimPrete() { return gsmCommande("AT+CPIN?", 5000).indexOf("READY") >= 0; }
+
+// 1 ou 5 = connecte, 2 = recherche, 3 = refuse, 0 = ne cherche pas, -1 = pas de reponse
+int gsmReseau() {
+  String r = gsmCommande("AT+CREG?");
+  int p = r.indexOf("+CREG:");
+  p = p < 0 ? -1 : r.indexOf(',', p);
+  return p < 0 ? -1 : r.substring(p + 1).toInt();
+}
+
+bool gsmPret() {
+  if (!gsmRepond()) {
+    Serial.println("GSM : pas de reponse. Verifier le 5 V, le GND commun, 3VT -> D6 et 3VR -> D5.");
+    return false;
+  }
+  if (!gsmSimPrete()) {
+    Serial.println("GSM : carte SIM absente, mal inseree ou code PIN encore actif.");
+    return false;
+  }
+  int n = gsmReseau();
+  if (n == 1 || n == 5) return true;
+  Serial.printf("GSM : pas encore connecte au reseau 2G (etat %d).\n", n);
+  return false;
+}
+
+void gsmDiagnostic() {
+  Serial.println("--- Diagnostic GSM ---");
+  if (!gsmRepond()) { gsmPret(); return; }
+  const char* COMMANDES[] = {"AT+CGMR", "AT+CPIN?", "AT+CSQ", "AT+CREG?", "AT+COPS?"};
+  for (const char* c : COMMANDES) {
+    String r = gsmCommande(c, 5000);
+    r.replace("\r", "");
+    r.replace("\n", " ");
+    r.trim();
+    Serial.printf("%-9s %s\n", c, r.c_str());
+  }
+  int n = gsmReseau();
+  Serial.println(n == 1 || n == 5 ? "RESEAU OK : taper a pour tester l'appel."
+               : n == 3 ? "RESEAU REFUSE : SIM, operateur ou module bloque pour cette region."
+                        : "PAS DE RESEAU : verifier l'antenne et la 2G, attendre 1 min, retaper g.");
+}
+
+// ------------------------------------------------------------------ appel telephonique
+bool demarrerAppel(bool test) {
+  if (!gsmPret()) return false;
+  String r = gsmCommande(("ATD" + String(NUMERO_APPEL) + ";").c_str(), 8000);
+  if (r.indexOf("OK") < 0) {
+    r.trim();
+    Serial.printf("APPEL refuse par le module : %s\n", r.c_str());
+    return false;
+  }
+  Serial.println("APPEL : numerotation...");
+  appelEnCours = true;
+  appelDeTest = test;
+  aSonne = false;
+  decrocheA = 0;
+  debutAppel = dernierSuivi = millis();
+  return true;
+}
+
+void finirAppel() {
+  appelEnCours = false;
+  dernierAppel = millis();   // l'attente de 30 s part de la fin de l'appel
+  Serial.println(aSonne ? "APPEL termine : le telephone a sonne." : "APPEL echoue : le telephone n'a pas sonne.");
+  if (aSonne && !appelDeTest) {
+    appelAFaire = false;
+    incidentAppele = true;
+    appelAJournaliser = true;
+  }
+}
+
+// Suit l'appel sans bloquer les mesures : sonnerie, decroche, fin. 40 s au maximum.
+void suivreAppel() {
+  if (!appelEnCours || millis() - dernierSuivi < 2000) return;
+  dernierSuivi = millis();
+  String r = gsmCommande("AT+CLCC");
+  int p = r.indexOf("+CLCC: 1,0,");
+  if (p >= 0) {
+    int etat = r.substring(p + 11).toInt();     // 0 decroche, 2 numerotation, 3 sonnerie
+    if (etat == 3 && !aSonne) { aSonne = true; Serial.println("APPEL : ca sonne."); }
+    if (etat == 0 && !decrocheA) { aSonne = true; decrocheA = millis(); Serial.println("APPEL : decroche."); }
+  }
+  bool fini = p < 0 && r.indexOf("OK") >= 0;    // plus aucun appel : refuse ou raccroche
+  if (fini || millis() - debutAppel > 40000 || (decrocheA && millis() - decrocheA > 8000)) {
+    if (!fini) gsmCommande("ATH");
+    finirAppel();
+  }
 }
 
 // Un seul appel par incident. Remis a zero quand la temperature redevient normale.
@@ -156,14 +254,10 @@ void verifierSeuils(float temp) {
 }
 
 void gererAppel() {
-  if (!appelAFaire || wifiEnEssai || millis() - dernierAppel < 30000) return;  // un essai toutes les 30 s
+  suivreAppel();
+  if (!appelAFaire || appelEnCours || millis() - dernierAppel < 30000) return;  // un essai toutes les 30 s
   dernierAppel = millis();
-  if (demanderAppel()) {
-    appelAFaire = false;
-    incidentAppele = true;
-    appelAJournaliser = true;
-    Serial.println("Appel demande a l'Android.");
-  }
+  demarrerAppel(false);
 }
 
 void journaliserAppel() {
@@ -184,14 +278,12 @@ void gererWifi() {
     return;
   }
   wifiAffiche = false;
-  // Chercher le partage iPhone fait changer la radio de canal et perturbe le Wi-Fi "ColdChain" :
-  // on essaie 15 s par minute, et l'appel se fait entre deux essais (voir gererAppel).
-  if (wifiEnEssai && millis() - dernierWifi > 15000) {
+  if (wifiEnEssai && millis() - dernierWifi > 30000) {
     WiFi.disconnect(false);
     wifiEnEssai = false;
     dernierWifi = millis();
     Serial.println("Partage iPhone introuvable : la surveillance et l'appel continuent sans lui.");
-  } else if (!wifiEnEssai && (dernierWifi == 0 || millis() - dernierWifi > 45000)) {
+  } else if (!wifiEnEssai && (dernierWifi == 0 || millis() - dernierWifi > 5000)) {
     Serial.printf("Connexion au Wi-Fi %s...\n", WIFI_SSID);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     wifiEnEssai = true;
@@ -250,10 +342,8 @@ void setup() {
 
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);         // gere par gererWifi()
-  WiFi.mode(WIFI_AP_STA);
-  bool ap = WiFi.softAP(APPEL_WIFI_SSID, APPEL_WIFI_PASSWORD);
-  Serial.printf("\nWi-Fi local %s : %s\n", APPEL_WIFI_SSID,
-                ap ? "OK, connecter l'ancien Android dessus" : "ECHEC (mot de passe : 8 caracteres minimum)");
+  WiFi.mode(WIFI_STA);
+  gsm.begin(9600);
 
   wifi.setTimeout(3000);
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
@@ -279,9 +369,10 @@ void loop() {
   gererAppel();
   journaliserAppel();
 
-  if (Serial.available() && Serial.read() == 'a') {
-    Serial.println("Test de l'appel...");
-    demanderAppel();
+  if (Serial.available()) {
+    char c = Serial.read();
+    if (c == 'a' && !appelEnCours) { Serial.println("Test de l'appel..."); demarrerAppel(true); }
+    if (c == 'g' && !appelEnCours) gsmDiagnostic();
   }
   delay(10);
 }

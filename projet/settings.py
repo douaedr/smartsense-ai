@@ -99,7 +99,9 @@ DATABASES = {
         'OPTIONS': {
             'timeout': 20,
             'transaction_mode': 'IMMEDIATE',
-            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+            # WAL : seulement avec Docker (disque local). Il ne marche pas sur un disque reseau (PythonAnywhere).
+            'init_command': ('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;' if os.getenv("DB_PATH")
+                             else 'PRAGMA journal_mode=DELETE;'),
         },
     }
 }
@@ -164,6 +166,11 @@ MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
 MQTT_TOPIC_MESURES = os.getenv("MQTT_TOPIC_MESURES", "sensors/+/dht11")
 MQTT_TOPIC_APPEL = os.getenv("MQTT_TOPIC_APPEL", "sensors/+/appel")
 MQTT_TOPIC_CONFIG = os.getenv("MQTT_TOPIC_CONFIG", "devices/esp8266-001/cmd/config")
+
+# ---- Site public (facultatif) ----
+# Chaque mesure recue par MQTT est aussi envoyee a ce site (ex. https://identifiant.pythonanywhere.com/post/).
+MIROIR_URL = os.getenv("MIROIR_URL", "").strip()
+MIROIR_CLE = os.getenv("MIROIR_CLE", "").strip()   # = DEVICE_API_KEY du site public
 
 # ---- Notifications du navigateur (pywebpush) ----
 VAPID_KEY_FILE = Path(os.getenv("VAPID_KEY_FILE") or BASE_DIR / "vapid_private.pem")

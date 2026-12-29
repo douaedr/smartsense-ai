@@ -38,8 +38,8 @@ docker compose exec mesures python tools/simulateur.py --mqtt --temp 30 --count 
 docker compose exec mesures python tools/simulateur.py --mqtt --temp 22 --count 1
 ```
 
-6. Ouvrir le sketch dans Arduino IDE, remplir `WIFI_PASSWORD`, `MQTT_HOST` (IP du PC, `ipconfig`) et `MQTT_PASSWORD`
-   (le même que dans `.env`), puis téléverser.
+6. Ouvrir le sketch dans Arduino IDE, remplir `WIFI_PASSWORD`, `MQTT_HOST` (IP du PC, `ipconfig`), `MQTT_PASSWORD`
+   (le même que dans `.env`) et `NUMERO_APPEL`, puis téléverser.
 7. Préparer l'appel : `APPEL_TELEPHONE.md`.
 
 Pour la démo, mettre l'intervalle à **10 secondes** dans `/admin/`, puis remettre **20 minutes**.

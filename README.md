@@ -6,7 +6,7 @@ ESP8266 + DHT11 --MQTT--> Mosquitto (broker) --> Django "mesures" --> base de do
        +- intervalle, seuils ---+                        +--> Gmail, Telegram, ntfy, navigateur (pywebpush)
 ```
 
-La carte peut aussi faire passer un **appel téléphonique sans Internet** : voir [APPEL_TELEPHONE.md](APPEL_TELEPHONE.md).
+La carte passe aussi un **appel téléphonique sans Internet** avec un module GSM SIM900A : voir [APPEL_TELEPHONE.md](APPEL_TELEPHONE.md).
 Installation pas à pas sur Windows : [INSTALLATION.md](INSTALLATION.md).
 
 ## Qui fait quoi
@@ -43,7 +43,7 @@ docker compose logs -f mesures
 ## 3. Carte ESP8266
 
 Bibliothèques : DHT sensor library, Adafruit Unified Sensor, PubSubClient. Dans le sketch : `WIFI_SSID`, `WIFI_PASSWORD`,
-`MQTT_HOST` (IP du PC, `ipconfig`) et `MQTT_PASSWORD` (celui de `.env`). Moniteur série à 115200 bauds.
+`MQTT_HOST` (IP du PC, `ipconfig`), `MQTT_PASSWORD` (celui de `.env`) et `NUMERO_APPEL`. Moniteur série à 115200 bauds.
 
 | Code MQTT | Cause |
 |---|---|
@@ -59,7 +59,26 @@ docker compose --profile lien-public up -d
 docker compose logs tunnel | Select-String "trycloudflare.com"
 ```
 
-Le lien change à chaque redémarrage du tunnel et ne marche que si le PC est allumé.
+### Site public permanent (PythonAnywhere)
+
+Le site public garde sa propre base. Dans le `.env` du PC, `MIROIR_URL` (`https://identifiant.pythonanywhere.com/post/`)
+et `MIROIR_CLE` (la `DEVICE_API_KEY` de ce site) y copient chaque mesure reçue par MQTT. Dans le `.env` du site public,
+laisser vides les réglages Gmail, Telegram et ntfy, sinon chaque alerte part deux fois.
+
+### Partage de connexion qui bloque les DNS
+
+Si les alertes échouent avec `Temporary failure in name resolution` (Docker Desktop), créer `docker-compose.override.yml` :
+
+```yaml
+services:
+  web: {dns: [192.168.65.7]}
+  mesures: {dns: [192.168.65.7]}
+  tunnel: {dns: [192.168.65.7]}
+```
+
+### Lien temporaire (tunnel)
+
+Le lien trycloudflare change à chaque redémarrage du tunnel et ne marche que si le PC est allumé.
 Sur iPhone : Safari, Partager, « Sur l'écran d'accueil », ouvrir l'icône, puis « Activer les notifications ».
 
 ## 5. Alerte préventive

@@ -186,8 +186,8 @@ def save_ack(incident, operator, acknowledged, comment):
 
 
 def log_appel(temp):
-    """La carte a demandé un appel à l'ancien Android (elle ne sait pas si quelqu'un a décroché)."""
-    return log(JournalEntry.CALL, f"Appel téléphonique demandé par la carte ({temp:g} °C)", open_incident())
+    """La carte a appelé avec le module GSM et le téléphone a sonné."""
+    return log(JournalEntry.CALL, f"Appel téléphonique passé par la carte ({temp:g} °C)", open_incident())
 
 
 def post_message(operator, text):
