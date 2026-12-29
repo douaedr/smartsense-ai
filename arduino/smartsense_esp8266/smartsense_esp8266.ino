@@ -318,6 +318,24 @@ void gererMqtt() {
 }
 
 // ------------------------------------------------------------------ site public
+// Affiche a quelle etape la connexion echoue : adresse, connexion ou chiffrement.
+void diagnosticSite(BearSSL::WiFiClientSecure& client) {
+  char texte[80] = "";
+  int ssl = client.getLastSSLError(texte, sizeof(texte));
+  IPAddress ip;
+  bool dns = WiFi.hostByName("douaedr.pythonanywhere.com", ip, 8000);
+  bool tcp = false;
+  if (dns) {
+    WiFiClient essai;
+    essai.setTimeout(8000);
+    tcp = essai.connect(ip, 443);
+    essai.stop();
+  }
+  Serial.printf("  adresse %s (%s), connexion %s, chiffrement %d %s, DNS %s, memoire %u / bloc %u\n",
+                dns ? "OK" : "ECHEC", ip.toString().c_str(), tcp ? "OK" : "ECHEC", ssl, texte,
+                WiFi.dnsIP().toString().c_str(), ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
+}
+
 // Connexion chiffree, mais le certificat du site n'est pas verifie (setInsecure).
 void envoyerSite() {
   if (!siteAFaire || appelEnCours || WiFi.status() != WL_CONNECTED) return;
@@ -325,9 +343,8 @@ void envoyerSite() {
   if (!SITE_CLE[0]) return;
   BearSSL::WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(8000);
   HTTPClient http;
-  http.setTimeout(8000);
+  http.setTimeout(20000);   // la connexion chiffree peut etre lente sur un partage de telephone
   int code = -100;
   if (http.begin(client, SITE_URL)) {
     http.addHeader("Content-Type", "application/json");
@@ -337,6 +354,7 @@ void envoyerSite() {
   }
   // 201 : enregistree ; 403 : mauvaise SITE_CLE ; negatif : pas de connexion Internet
   Serial.printf("Site public : code %d%s\n", code, code == 201 ? " (OK)" : "");
+  if (code < 0) diagnosticSite(client);
 }
 
 // ------------------------------------------------------------------ mesure
