@@ -6,6 +6,8 @@
      publie   sensors/esp8266-001/appel       {"temp":30.2}   (le telephone a sonne, pour le journal)
      ecoute   devices/esp8266-001/cmd/config  {"interval_s":1200,"temp_min":2,"temp_max":25}
 
+     envoie aussi chaque mesure au site public (HTTPS), meme quand le PC est eteint
+
   2) APPEL (marche sans Internet, sans PC et sans partage iPhone)
      Si la temperature sort des seuils, le module GSM SIM900A appelle NUMERO_APPEL par le reseau 2G.
      Un seul appel par incident. Si le telephone n'a pas sonne, nouvel essai 30 s apres.
@@ -18,10 +20,12 @@
   Bibliotheques : "DHT sensor library" + "Adafruit Unified Sensor" + "PubSubClient" (Nick O'Leary)
   Carte : NodeMCU 1.0 (ESP-12E Module)
 
-  A MODIFIER : WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, MQTT_PASSWORD, NUMERO_APPEL.
+  A MODIFIER : WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, MQTT_PASSWORD, NUMERO_APPEL, SITE_CLE.
 */
 
 #include <ESP8266WiFi.h>
+#include <ESP8266HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <EEPROM.h>
 #include <SoftwareSerial.h>
 #include <PubSubClient.h>
@@ -34,6 +38,10 @@ const char* MQTT_PASSWORD = "mdp";           // meme valeur que MQTT_PASSWORD da
 
 // Telephone a appeler, au format international. La carte SIM du module doit etre differente.
 const char* NUMERO_APPEL  = "+212XXXXXXXXX";
+
+// Site public. SITE_CLE = DEVICE_API_KEY de ce site ; vide = pas d'envoi.
+const char* SITE_URL      = "https://douaedr.pythonanywhere.com/post/";
+const char* SITE_CLE      = "";
 // --------------------------------------------
 
 const int   MQTT_PORT    = 1883;
@@ -69,6 +77,8 @@ unsigned long dernierWifi     = 0;
 unsigned long dernierAppel    = 0;
 bool mesureAFaire  = true;
 bool mesureNonEnvoyee = false;
+bool siteAFaire    = false;    // derniere mesure pas encore envoyee au site public
+String messageSite;
 bool wifiAffiche   = false;
 bool wifiEnEssai   = false;
 
@@ -307,6 +317,28 @@ void gererMqtt() {
   dernierEssai = millis();
 }
 
+// ------------------------------------------------------------------ site public
+// Connexion chiffree, mais le certificat du site n'est pas verifie (setInsecure).
+void envoyerSite() {
+  if (!siteAFaire || appelEnCours || WiFi.status() != WL_CONNECTED) return;
+  siteAFaire = false;
+  if (!SITE_CLE[0]) return;
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(8000);
+  HTTPClient http;
+  http.setTimeout(8000);
+  int code = -100;
+  if (http.begin(client, SITE_URL)) {
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("X-API-KEY", SITE_CLE);
+    code = http.POST(messageSite);
+    http.end();
+  }
+  // 201 : enregistree ; 403 : mauvaise SITE_CLE ; negatif : pas de connexion Internet
+  Serial.printf("Site public : code %d%s\n", code, code == 201 ? " (OK)" : "");
+}
+
 // ------------------------------------------------------------------ mesure
 bool mesurer() {
   float hum  = dht.readHumidity();
@@ -318,6 +350,8 @@ bool mesurer() {
   String message = "{\"temp\":" + String(temp, 1) + ",\"hum\":" + String(hum, 1) + "}";
   bool envoye = mqtt.connected() && mqtt.publish(TOPIC_MESURE, message.c_str());
   mesureNonEnvoyee = !envoye;
+  messageSite = message;
+  siteAFaire = true;
   Serial.printf("%s  %s  -> %s\n", TOPIC_MESURE, message.c_str(), envoye ? "envoye" : "serveur injoignable");
   verifierSeuils(temp);
   if (envoye) {                         // petit flash = mesure envoyee
@@ -368,6 +402,7 @@ void loop() {
   }
   gererAppel();
   journaliserAppel();
+  envoyerSite();   // apres l'appel : un site lent ne le retarde pas
 
   if (Serial.available()) {
     char c = Serial.read();
