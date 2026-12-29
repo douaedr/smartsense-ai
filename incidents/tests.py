@@ -274,3 +274,22 @@ class SitePublicTests(TestCase):
         with self.settings(DEVICE_API_KEY="cle"):
             r = self.client.post("/post/", {"temp": 22, "hum": 50}, content_type="application/json")
         self.assertEqual(r.status_code, 403)
+
+
+class DnsSecoursTests(TestCase):
+    def test_secours_seulement_si_le_dns_echoue(self):
+        import socket
+        from projet import dns_secours as d
+
+        def normal(host, port, *args):
+            if host == "93.184.215.14":
+                return [("ok", host, port)]
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+
+        with mock.patch.object(d, "_normal", side_effect=normal), \
+                mock.patch.object(d, "demander", return_value=["93.184.215.14"]) as demander:
+            self.assertEqual(d.getaddrinfo("exemple.test", 443), [("ok", "93.184.215.14", 443)])
+            for nom in ("broker", "10.0.0.1"):
+                with self.assertRaises(socket.gaierror):
+                    d.getaddrinfo(nom, 1883)
+        demander.assert_called_once_with("exemple.test")

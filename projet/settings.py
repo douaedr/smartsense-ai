@@ -15,6 +15,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
+# Docker : si le DNS du reseau ne repond pas, demander l'adresse en HTTPS (alertes, site public).
+if os.getenv("DNS_SECOURS", "").strip() == "1":
+    from .dns_secours import activer
+    activer()
+
 
 def env_bool(name, default=False):
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "oui")
